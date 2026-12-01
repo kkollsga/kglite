@@ -4,4 +4,4 @@
 # `tests/test_html_to_vault_example.py` skips when they are absent, so install
 # these to actually run it.
 beautifulsoup4>=4.15.0
-markdownify>=1.2.3
+markdownify>=1.2.4
