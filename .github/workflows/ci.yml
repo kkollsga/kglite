@@ -153,7 +153,7 @@ jobs:
           components: llvm-tools-preview
 
       - name: Install pinned cargo-llvm-cov
-        uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2.88.0
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-llvm-cov@0.8.7
 
@@ -422,7 +422,7 @@ jobs:
         with:
           toolchain: ${{ env.RUST_STABLE }}
       - name: Install pinned cargo-audit
-        uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2.88.0
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-audit@0.22.2
       - name: Deny unreviewed RustSec findings
@@ -1302,7 +1302,7 @@ jobs:
           cache: pip
 
       - name: Set up JDK 17
-        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '17'
@@ -1415,7 +1415,7 @@ jobs:
         # 26, not the 22 floor: build.gradle.kts pins the Gradle toolchain to
         # JavaLanguageVersion.of(26) (compiling against --release 22), so the
         # build needs a 26 JDK present. Same version publish_java.yml uses.
-        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '26'
