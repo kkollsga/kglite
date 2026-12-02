@@ -2,7 +2,7 @@
 name = "kglite-bolt-server"
 version.workspace = true
 edition = "2021"
-# Above the 1.88.0 workspace floor: `boltr 0.4.0` declares
+# Above the 1.90.0 workspace floor: `boltr 0.4.0` declares
 # `rust-version = "1.100.0"`.
 rust-version = "1.100.0"
 authors = ["Kristian dF Kollsgård <kkollsg@gmail.com>"]

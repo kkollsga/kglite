@@ -9,6 +9,18 @@ before upgrading.
 
 ## [Unreleased]
 
+### Changed
+
+- **Building from source needs a newer Rust.** Wheels and the binaries on PyPI and GitHub are not affected. **Do:** run `rustup update` before `cargo install` or `cargo build`.
+
+  | Crates | Minimum Rust | Was | Why |
+  |---|---|---|---|
+  | `kglite`, `kglite-c`, `kglite-mcp-server`, Node package | 1.90 | 1.88 | `rstar` 0.14 |
+  | `kglite-bolt-server` | 1.100 | 1.91 | `boltr` 0.4 |
+  | `kglite-cli`, Python package | 1.95 | 1.95 | unchanged |
+
+- **Dependencies are at their latest releases**, including `rstar` 0.14, `wkt` 0.15, `boltr` 0.4 and `rmcp` 3.12.
+
 ## [0.21.8] - 2026-11-27
 
 ### Security

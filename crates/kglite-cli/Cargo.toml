@@ -2,7 +2,7 @@
 name = "kglite-cli"
 version.workspace = true
 edition = "2021"
-# Above the 1.88.0 workspace floor: `rustyline 19` declares no
+# Above the 1.90.0 workspace floor: `rustyline 19` declares no
 # `rust-version` of its own but uses `cfg_select!`, stabilized in 1.95.0. On
 # 1.93 and 1.94 it fails with E0658 `use of unstable library feature
 # 'cfg_select'` (bisected: 1.95.0 is the first release that compiles it), so

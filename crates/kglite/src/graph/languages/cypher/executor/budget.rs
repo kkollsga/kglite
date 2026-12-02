@@ -268,7 +268,7 @@ impl ExecutionBudget {
         operator: &str,
     ) -> Result<(), String> {
         // A CAS loop rather than `fetch_update`: rustc 1.99 deprecates that
-        // name for `try_update`, which the 1.88 MSRV does not have.
+        // name for `try_update`, which the 1.90 MSRV does not have.
         let mut current = counter.load(Ordering::Relaxed);
         let previous = loop {
             let next = current

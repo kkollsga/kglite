@@ -27,10 +27,10 @@ version = "0.21.8"
 # with `rust-version.workspace = true`. Two members legitimately need more
 # and declare their own (see below); the rest sit on this floor.
 #
-# 1.88.0 is not a guess. It is the maximum `rust-version` across the whole
+# 1.90.0 is not a guess. It is the maximum `rust-version` across the whole
 # resolved dependency tree of `kglite` / `kglite-c` / `kglite-mcp-server`
-# (`ort`, `geo`, `time`, `cookie_store`, `darling` all declare 1.88), and
-# `cargo +1.88.0 check` on those three members passes.
+# (`rstar` 0.14 and `ordered-float` 5.5 declare 1.90), and
+# `cargo +1.90.0 check` on those three members passes.
 #
 # The two members that need more, and why:
 #   - kglite-cli  → 1.95.0. `rustyline 19` declares NO `rust-version` at all
@@ -46,7 +46,7 @@ version = "0.21.8"
 # `scripts/msrv_matrix.py` — so a bump here cannot silently outrun its check.
 # Raising any of these is a user-visible contract change: note it in
 # CHANGELOG.md.
-rust-version = "1.88.0"
+rust-version = "1.90.0"
 
 # Phase G.4 — workspace root is now virtual (no `[package]`).
 # Polars-style layout: each crate has its own home under
