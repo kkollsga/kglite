@@ -15,55 +15,55 @@
     },
     {
       "id": "RUSTSEC-2026-0574",
-      "reason": "heapless 0.8.0 is reached only through rstar's nearest-neighbour iterator, which uses heapless::BinaryHeap push/pop and one into_vec into a std heap; items are distance wrappers over references with no Drop, so the panic-unwind case cannot occur. The advisory's affected functions (Deque, IndexMap, SortedLinkedList, Spsc, HistoryBuf, the pools, and Vec IntoIter drop under a panicking element Drop) are not called. heapless 0.6.1 and 0.7.17 are lockfile-only through rstar 0.8–0.11 compatibility features of geo-types that no target activates. kglite's own rstar 0.14 is on heapless 0.9.4; heapless 0.8.0 remains only through the rstar 0.12 that geo 0.33 depends on. Retire once geo depends on rstar >= 0.14.",
+      "reason": "heapless 0.6.1, 0.7.17 and 0.8.0 are lockfile-only: they come through the rstar 0.8-0.13 compatibility features of geo-types, and even the workspace all-feature graph on every target reaches none of them. kglite and geo 0.34 both build rstar 0.14 on heapless 0.9.4, which carries the fix, so no affected function is compiled into any artifact. Retire when geo-types drops those compatibility features or the lockfile no longer lists heapless < 0.9.",
       "reviewed": "2026-12-02",
       "expires": "2027-03-01"
     },
     {
       "id": "RUSTSEC-2026-0575",
-      "reason": "heapless 0.8.0 is reached only through rstar's nearest-neighbour iterator, which uses heapless::BinaryHeap push/pop and one into_vec into a std heap; items are distance wrappers over references with no Drop, so the panic-unwind case cannot occur. The advisory's affected functions (Deque, IndexMap, SortedLinkedList, Spsc, HistoryBuf, the pools, and Vec IntoIter drop under a panicking element Drop) are not called. heapless 0.6.1 and 0.7.17 are lockfile-only through rstar 0.8–0.11 compatibility features of geo-types that no target activates. kglite's own rstar 0.14 is on heapless 0.9.4; heapless 0.8.0 remains only through the rstar 0.12 that geo 0.33 depends on. Retire once geo depends on rstar >= 0.14.",
+      "reason": "heapless 0.6.1, 0.7.17 and 0.8.0 are lockfile-only: they come through the rstar 0.8-0.13 compatibility features of geo-types, and even the workspace all-feature graph on every target reaches none of them. kglite and geo 0.34 both build rstar 0.14 on heapless 0.9.4, which carries the fix, so no affected function is compiled into any artifact. Retire when geo-types drops those compatibility features or the lockfile no longer lists heapless < 0.9.",
       "reviewed": "2026-12-02",
       "expires": "2027-03-01"
     },
     {
       "id": "RUSTSEC-2026-0576",
-      "reason": "heapless 0.8.0 is reached only through rstar's nearest-neighbour iterator, which uses heapless::BinaryHeap push/pop and one into_vec into a std heap; items are distance wrappers over references with no Drop, so the panic-unwind case cannot occur. The advisory's affected functions (Deque, IndexMap, SortedLinkedList, Spsc, HistoryBuf, the pools, and Vec IntoIter drop under a panicking element Drop) are not called. heapless 0.6.1 and 0.7.17 are lockfile-only through rstar 0.8–0.11 compatibility features of geo-types that no target activates. kglite's own rstar 0.14 is on heapless 0.9.4; heapless 0.8.0 remains only through the rstar 0.12 that geo 0.33 depends on. Retire once geo depends on rstar >= 0.14.",
+      "reason": "heapless 0.6.1, 0.7.17 and 0.8.0 are lockfile-only: they come through the rstar 0.8-0.13 compatibility features of geo-types, and even the workspace all-feature graph on every target reaches none of them. kglite and geo 0.34 both build rstar 0.14 on heapless 0.9.4, which carries the fix, so no affected function is compiled into any artifact. Retire when geo-types drops those compatibility features or the lockfile no longer lists heapless < 0.9.",
       "reviewed": "2026-12-02",
       "expires": "2027-03-01"
     },
     {
       "id": "RUSTSEC-2026-0577",
-      "reason": "heapless 0.8.0 is reached only through rstar's nearest-neighbour iterator, which uses heapless::BinaryHeap push/pop and one into_vec into a std heap; items are distance wrappers over references with no Drop, so the panic-unwind case cannot occur. The advisory's affected functions (Deque, IndexMap, SortedLinkedList, Spsc, HistoryBuf, the pools, and Vec IntoIter drop under a panicking element Drop) are not called. heapless 0.6.1 and 0.7.17 are lockfile-only through rstar 0.8–0.11 compatibility features of geo-types that no target activates. kglite's own rstar 0.14 is on heapless 0.9.4; heapless 0.8.0 remains only through the rstar 0.12 that geo 0.33 depends on. Retire once geo depends on rstar >= 0.14.",
+      "reason": "heapless 0.6.1, 0.7.17 and 0.8.0 are lockfile-only: they come through the rstar 0.8-0.13 compatibility features of geo-types, and even the workspace all-feature graph on every target reaches none of them. kglite and geo 0.34 both build rstar 0.14 on heapless 0.9.4, which carries the fix, so no affected function is compiled into any artifact. Retire when geo-types drops those compatibility features or the lockfile no longer lists heapless < 0.9.",
       "reviewed": "2026-12-02",
       "expires": "2027-03-01"
     },
     {
       "id": "RUSTSEC-2026-0578",
-      "reason": "heapless 0.8.0 is reached only through rstar's nearest-neighbour iterator, which uses heapless::BinaryHeap push/pop and one into_vec into a std heap; items are distance wrappers over references with no Drop, so the panic-unwind case cannot occur. The advisory's affected functions (Deque, IndexMap, SortedLinkedList, Spsc, HistoryBuf, the pools, and Vec IntoIter drop under a panicking element Drop) are not called. heapless 0.6.1 and 0.7.17 are lockfile-only through rstar 0.8–0.11 compatibility features of geo-types that no target activates. kglite's own rstar 0.14 is on heapless 0.9.4; heapless 0.8.0 remains only through the rstar 0.12 that geo 0.33 depends on. Retire once geo depends on rstar >= 0.14.",
+      "reason": "heapless 0.6.1, 0.7.17 and 0.8.0 are lockfile-only: they come through the rstar 0.8-0.13 compatibility features of geo-types, and even the workspace all-feature graph on every target reaches none of them. kglite and geo 0.34 both build rstar 0.14 on heapless 0.9.4, which carries the fix, so no affected function is compiled into any artifact. Retire when geo-types drops those compatibility features or the lockfile no longer lists heapless < 0.9.",
       "reviewed": "2026-12-02",
       "expires": "2027-03-01"
     },
     {
       "id": "RUSTSEC-2026-0579",
-      "reason": "heapless 0.8.0 is reached only through rstar's nearest-neighbour iterator, which uses heapless::BinaryHeap push/pop and one into_vec into a std heap; items are distance wrappers over references with no Drop, so the panic-unwind case cannot occur. The advisory's affected functions (Deque, IndexMap, SortedLinkedList, Spsc, HistoryBuf, the pools, and Vec IntoIter drop under a panicking element Drop) are not called. heapless 0.6.1 and 0.7.17 are lockfile-only through rstar 0.8–0.11 compatibility features of geo-types that no target activates. kglite's own rstar 0.14 is on heapless 0.9.4; heapless 0.8.0 remains only through the rstar 0.12 that geo 0.33 depends on. Retire once geo depends on rstar >= 0.14.",
+      "reason": "heapless 0.6.1, 0.7.17 and 0.8.0 are lockfile-only: they come through the rstar 0.8-0.13 compatibility features of geo-types, and even the workspace all-feature graph on every target reaches none of them. kglite and geo 0.34 both build rstar 0.14 on heapless 0.9.4, which carries the fix, so no affected function is compiled into any artifact. Retire when geo-types drops those compatibility features or the lockfile no longer lists heapless < 0.9.",
       "reviewed": "2026-12-02",
       "expires": "2027-03-01"
     },
     {
       "id": "RUSTSEC-2026-0580",
-      "reason": "heapless 0.8.0 is reached only through rstar's nearest-neighbour iterator, which uses heapless::BinaryHeap push/pop and one into_vec into a std heap; items are distance wrappers over references with no Drop, so the panic-unwind case cannot occur. The advisory's affected functions (Deque, IndexMap, SortedLinkedList, Spsc, HistoryBuf, the pools, and Vec IntoIter drop under a panicking element Drop) are not called. heapless 0.6.1 and 0.7.17 are lockfile-only through rstar 0.8–0.11 compatibility features of geo-types that no target activates. kglite's own rstar 0.14 is on heapless 0.9.4; heapless 0.8.0 remains only through the rstar 0.12 that geo 0.33 depends on. Retire once geo depends on rstar >= 0.14.",
+      "reason": "heapless 0.6.1, 0.7.17 and 0.8.0 are lockfile-only: they come through the rstar 0.8-0.13 compatibility features of geo-types, and even the workspace all-feature graph on every target reaches none of them. kglite and geo 0.34 both build rstar 0.14 on heapless 0.9.4, which carries the fix, so no affected function is compiled into any artifact. Retire when geo-types drops those compatibility features or the lockfile no longer lists heapless < 0.9.",
       "reviewed": "2026-12-02",
       "expires": "2027-03-01"
     },
     {
       "id": "RUSTSEC-2026-0581",
-      "reason": "heapless 0.8.0 is reached only through rstar's nearest-neighbour iterator, which uses heapless::BinaryHeap push/pop and one into_vec into a std heap; items are distance wrappers over references with no Drop, so the panic-unwind case cannot occur. The advisory's affected functions (Deque, IndexMap, SortedLinkedList, Spsc, HistoryBuf, the pools, and Vec IntoIter drop under a panicking element Drop) are not called. heapless 0.6.1 and 0.7.17 are lockfile-only through rstar 0.8–0.11 compatibility features of geo-types that no target activates. kglite's own rstar 0.14 is on heapless 0.9.4; heapless 0.8.0 remains only through the rstar 0.12 that geo 0.33 depends on. Retire once geo depends on rstar >= 0.14.",
+      "reason": "heapless 0.6.1, 0.7.17 and 0.8.0 are lockfile-only: they come through the rstar 0.8-0.13 compatibility features of geo-types, and even the workspace all-feature graph on every target reaches none of them. kglite and geo 0.34 both build rstar 0.14 on heapless 0.9.4, which carries the fix, so no affected function is compiled into any artifact. Retire when geo-types drops those compatibility features or the lockfile no longer lists heapless < 0.9.",
       "reviewed": "2026-12-02",
       "expires": "2027-03-01"
     },
     {
       "id": "RUSTSEC-2026-0582",
-      "reason": "heapless 0.8.0 is reached only through rstar's nearest-neighbour iterator, which uses heapless::BinaryHeap push/pop and one into_vec into a std heap; items are distance wrappers over references with no Drop, so the panic-unwind case cannot occur. The advisory's affected functions (Deque, IndexMap, SortedLinkedList, Spsc, HistoryBuf, the pools, and Vec IntoIter drop under a panicking element Drop) are not called. heapless 0.6.1 and 0.7.17 are lockfile-only through rstar 0.8–0.11 compatibility features of geo-types that no target activates. kglite's own rstar 0.14 is on heapless 0.9.4; heapless 0.8.0 remains only through the rstar 0.12 that geo 0.33 depends on. Retire once geo depends on rstar >= 0.14.",
+      "reason": "heapless 0.6.1, 0.7.17 and 0.8.0 are lockfile-only: they come through the rstar 0.8-0.13 compatibility features of geo-types, and even the workspace all-feature graph on every target reaches none of them. kglite and geo 0.34 both build rstar 0.14 on heapless 0.9.4, which carries the fix, so no affected function is compiled into any artifact. Retire when geo-types drops those compatibility features or the lockfile no longer lists heapless < 0.9.",
       "reviewed": "2026-12-02",
       "expires": "2027-03-01"
     },

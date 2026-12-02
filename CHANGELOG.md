@@ -19,7 +19,8 @@ before upgrading.
   | `kglite-bolt-server` | 1.100 | 1.91 | `boltr` 0.4 |
   | `kglite-cli`, Python package | 1.95 | 1.95 | unchanged |
 
-- **Dependencies are at their latest releases**, including `rstar` 0.14, `wkt` 0.15, `boltr` 0.4 and `rmcp` 3.12.
+- **Dependencies are at their latest releases**, including `geo` 0.34, `rstar` 0.14, `wkt` 0.15, `boltr` 0.4 and `rmcp` 3.12.
+- **Spatial code no longer pulls in the vulnerable `heapless` 0.8.** Both `kglite` and `geo` now use `rstar` 0.14, which depends on the fixed `heapless` 0.9.
 
 ## [0.21.8] - 2026-11-27
 

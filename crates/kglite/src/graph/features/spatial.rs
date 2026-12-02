@@ -225,8 +225,7 @@ pub fn geometries_convex_hull(geoms: &[Geometry<f64>]) -> Result<Geometry<f64>, 
         return Err("convex_hull(): no geometries provided".into());
     }
     // Collect every coordinate from every geometry into a MultiPoint, then
-    // hull the lot. This is the simplest correct implementation across all
-    // geometry types in geo 0.33.
+    // hull the lot: the hull of a geometry set is the hull of its vertices.
     let mut points: Vec<Point<f64>> = Vec::new();
     for g in geoms {
         match g {

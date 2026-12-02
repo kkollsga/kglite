@@ -29,7 +29,7 @@ version = "0.21.8"
 #
 # 1.90.0 is not a guess. It is the maximum `rust-version` across the whole
 # resolved dependency tree of `kglite` / `kglite-c` / `kglite-mcp-server`
-# (`rstar` 0.14 and `ordered-float` 5.5 declare 1.90), and
+# (`geo` 0.34, `rstar` 0.14 and `ordered-float` 5.5 declare 1.90), and
 # `cargo +1.90.0 check` on those three members passes.
 #
 # The two members that need more, and why:
