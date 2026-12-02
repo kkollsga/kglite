@@ -270,10 +270,16 @@
       "sha256": "9581271e474de667cad2921c1e7bba7453eacbfa037c3e3f78345520b182ebf8",
       "status": "rejected"
     },
-    "current.json": {
-      "evidence": "Release 0.21.8, 2026-11-26 ~23:55-00:05 local on Mac16,10 (M4, 16 GiB): captured hot, load average 8-21 (other projects' agent sessions; no concurrent KGLite build). Environmentally inflated, not a code change: vs accepted 0_21_3.json min median +7.2% over 43 cells with the controls shifted alike (cypher_match +7.7%, shortest_path +7.7%, var_length_1_8 +7.2%, khop3_unwind +6.2%, khop3_in_list +4.5%) and the untouched write path add_nodes +17.9%; vs the also-hot 0_21_7 median -0.2%. The release's own paired release-mode A/B (alternating rounds, min, 100-200 rounds, controls) put every in-memory cell within the 5% cancel rule after a threshold retake. bench-anchor passes (worst +20.9%). Reference stays 0_21_3.json.",
+    "0_21_9.json": {
+      "evidence": "Release 0.21.9, 2026-12-02 ~22:33-22:43 local on Mac16,10 (M4, 16 GiB): captured under load average 5-11 (other sessions; no concurrent KGLite build). No kglite source change since 0.21.8 (dependency updates only). vs accepted 0_21_3.json min median +6.2% over 43 cells with the controls shifted alike (cypher_match +9.4%, shortest_path +8.6%, var_length_1_8 +4.3%, khop3_in_list +4.2%, khop3_unwind +2.8%) and the untouched write path add_nodes +15.4%; vs 0_21_8 median -1.4%, worst +5.7%. Environmental offset, not code. bench-anchor passes (worst +15.4%). Reference stays 0_21_3.json.",
       "platform": "Darwin/arm64",
-      "sha256": "9581271e474de667cad2921c1e7bba7453eacbfa037c3e3f78345520b182ebf8",
+      "sha256": "5643f021d143dc07e3bba9bb49d13a2010ff27ebe606ff43b68769c5559190df",
+      "status": "rejected"
+    },
+    "current.json": {
+      "evidence": "Release 0.21.9, 2026-12-02 ~22:33-22:43 local on Mac16,10 (M4, 16 GiB): captured under load average 5-11 (other sessions; no concurrent KGLite build). No kglite source change since 0.21.8 (dependency updates only). vs accepted 0_21_3.json min median +6.2% over 43 cells with the controls shifted alike (cypher_match +9.4%, shortest_path +8.6%, var_length_1_8 +4.3%, khop3_in_list +4.2%, khop3_unwind +2.8%) and the untouched write path add_nodes +15.4%; vs 0_21_8 median -1.4%, worst +5.7%. Environmental offset, not code. bench-anchor passes (worst +15.4%). Reference stays 0_21_3.json.",
+      "platform": "Darwin/arm64",
+      "sha256": "5643f021d143dc07e3bba9bb49d13a2010ff27ebe606ff43b68769c5559190df",
       "status": "rejected"
     },
     "current.linux.json": {

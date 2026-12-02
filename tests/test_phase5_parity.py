@@ -97,11 +97,11 @@ def test_graph_copy_cow_correctness_mapped():
 #: Linux from the `kglite/kglite.abi3.so` member of the newest manylinux2014
 #: x86_64 wheel already on PyPI, whose file name and SHA-256 follow the table.
 BINARY_SIZE_BASELINES = {
-    "darwin": (31_649_248, "0.21.8"),  # host release build
-    "linux": (40_264_952, "0.21.7"),  # published manylinux2014 x86_64 wheel member
+    "darwin": (31_880_544, "0.21.9"),  # host release build
+    "linux": (38_684_088, "0.21.8"),  # published manylinux2014 x86_64 wheel member
 }
-LINUX_SIZE_WHEEL = "kglite-0.21.7-cp312-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
-LINUX_SIZE_WHEEL_SHA256 = "b786ef2acd444e9f855ec43b95c420ed8c6167fa243a89f88c60761036f11177"
+LINUX_SIZE_WHEEL = "kglite-0.21.8-cp312-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+LINUX_SIZE_WHEEL_SHA256 = "8393a9b584f724ec8a6f9dd306ad60c1f7acc6a70f6f924f43b5856b4ecf31a7"
 
 
 @pytest.mark.binary_size
@@ -711,6 +711,13 @@ def test_binary_size_regression():
         compiled zone tables gave way to jiff's bundled database, and the
         disk query arenas and read-pass guards were removed (attribution
         inferred, not measured with cargo bloat).
+
+
+      - 0.21.9:       31,880,544 bytes (≈30.4 MB). +231,296 bytes over 0.21.8,
+        with no kglite source change: dependency updates only (rmcp 3.12 with
+        unicode-general-category, boltr 0.4, the 19-crate cargo-deps group,
+        rstar 0.14, wkt 0.15). Attribution inferred, not measured with cargo
+        bloat.
 
     Raising the baseline is a deliberate act — every bump should
     be accompanied by an updated growth note above. For a precise

@@ -9,6 +9,8 @@ before upgrading.
 
 ## [Unreleased]
 
+## [0.21.9] - 2026-12-02
+
 ### Changed
 
 - **Building from source needs a newer Rust.** Wheels and the binaries on PyPI and GitHub are not affected. **Do:** run `rustup update` before `cargo install` or `cargo build`.
@@ -19,7 +21,7 @@ before upgrading.
   | `kglite-bolt-server` | 1.100 | 1.91 | `boltr` 0.4 |
   | `kglite-cli`, Python package | 1.95 | 1.95 | unchanged |
 
-- **Dependencies are at their latest releases**, including `rstar` 0.14, `wkt` 0.15, `boltr` 0.4 and `rmcp` 3.12.
+- **Dependencies are updated**, including `rstar` 0.14, `wkt` 0.15, `boltr` 0.4 and `rmcp` 3.12. `geo` stays on 0.33 for now.
 
 ## [0.21.8] - 2026-11-27
 
