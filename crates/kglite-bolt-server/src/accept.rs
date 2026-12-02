@@ -1,11 +1,13 @@
 //! The Bolt accept loop, owned here instead of delegated to `boltr`'s
 //! `BoltServer::serve`.
 //!
-//! `boltr` 0.3 binds its own listener and never sets `TCP_NODELAY` on the
-//! streams it accepts, and exposes no hook to do so. Bolt is request/response
-//! with several small messages per transaction, so on Linux every small reply
-//! waits in Nagle's buffer for the client's delayed ACK (~44 ms per exchange,
-//! ~132 ms per explicit transaction; ~1 ms / ~2 ms with the option set).
+//! `BoltServer::serve` runs each connection straight on the socket, with no
+//! hook to put the pump and coalescing writer of `connection.rs` in between.
+//! The loop also sets `TCP_NODELAY`, which `boltr` before 0.3.1 never did:
+//! Bolt is request/response with several small messages per transaction, so
+//! on Linux every small reply waited in Nagle's buffer for the client's
+//! delayed ACK (~44 ms per exchange, ~132 ms per explicit transaction; ~1 ms /
+//! ~2 ms with the option set).
 //!
 //! Everything a connection needs after `accept` is public in `boltr`, so this
 //! module re-creates only the listener side: bind, session reaper, accept loop,

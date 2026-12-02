@@ -7,7 +7,7 @@
 
 use async_trait::async_trait;
 use boltr::error::BoltError;
-use boltr::server::{AuthCredentials, AuthInfo, AuthValidator};
+use boltr::server::{AuthContext, AuthCredentials, AuthInfo, AuthValidator};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
@@ -53,7 +53,11 @@ fn constant_time_digest_eq(left: &[u8; 32], right: &[u8; 32]) -> bool {
 
 #[async_trait]
 impl AuthValidator for BasicAuthValidator {
-    async fn validate(&self, credentials: &AuthCredentials) -> Result<AuthInfo, BoltError> {
+    async fn validate(
+        &self,
+        credentials: &AuthCredentials,
+        _context: &AuthContext,
+    ) -> Result<AuthInfo, BoltError> {
         // Drivers sending `auth=("user", "pass")` use scheme "basic".
         // Reject any other scheme cleanly so users get a clear error
         // rather than a silent "Invalid credentials" mismatch.
@@ -86,6 +90,14 @@ impl AuthValidator for BasicAuthValidator {
 mod tests {
     use super::*;
 
+    async fn check(
+        validator: &BasicAuthValidator,
+        credentials: &AuthCredentials,
+    ) -> Result<AuthInfo, BoltError> {
+        let context = AuthContext::new("127.0.0.1:7687".parse().unwrap());
+        validator.validate(credentials, &context).await
+    }
+
     fn credentials(user: Option<&str>, pass: Option<&str>) -> AuthCredentials {
         AuthCredentials {
             scheme: "basic".into(),
@@ -97,10 +109,11 @@ mod tests {
     #[tokio::test]
     async fn accepts_only_the_exact_configured_pair() {
         let validator = BasicAuthValidator::new("alice".into(), "secret".into());
-        assert!(validator
-            .validate(&credentials(Some("alice"), Some("secret")))
-            .await
-            .is_ok());
+        assert!(
+            check(&validator, &credentials(Some("alice"), Some("secret")))
+                .await
+                .is_ok()
+        );
 
         for candidate in [
             credentials(Some("alicf"), Some("secret")),
@@ -108,17 +121,16 @@ mod tests {
             credentials(None, Some("secret")),
             credentials(Some("alice"), None),
         ] {
-            assert!(validator.validate(&candidate).await.is_err());
+            assert!(check(&validator, &candidate).await.is_err());
         }
     }
 
     #[tokio::test]
     async fn missing_credentials_do_not_match_configured_empty_strings() {
         let validator = BasicAuthValidator::new(String::new(), String::new());
-        assert!(validator
-            .validate(&credentials(Some(""), Some("")))
+        assert!(check(&validator, &credentials(Some(""), Some("")))
             .await
             .is_ok());
-        assert!(validator.validate(&credentials(None, None)).await.is_err());
+        assert!(check(&validator, &credentials(None, None)).await.is_err());
     }
 }

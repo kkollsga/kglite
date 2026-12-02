@@ -235,9 +235,8 @@ jobs:
     #
     # The floors are NOT uniform and deliberately so: `kglite-cli` needs
     # 1.95 (rustyline 19 uses `cfg_select!` while declaring no
-    # `rust-version` of its own) and `kglite-bolt-server` needs 1.91 (boltr).
-    # Forcing one number would have raised the engine's floor to 1.91 for no
-    # reason.
+    # `rust-version` of its own) and `kglite-bolt-server` needs 1.100 (boltr).
+    # Forcing one number would raise the engine's floor for no reason.
     #
     # Default features only. Optional `okf`/`rdf` are checked on the engine
     # group; `fastembed` is excluded because it pulls a ~200 MB ONNX runtime
