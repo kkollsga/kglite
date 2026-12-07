@@ -21,9 +21,9 @@ use petgraph::Direction;
 
 use super::edge_gate::RelRules;
 use super::node_gate::Tally;
-use super::predicates::{accepted_types, endpoint_accepted};
+use super::predicates::{accepted_types_all, endpoint_accepted_any};
 use super::violation::{OntologyRule, OntologyViolation};
-use super::{Enforcement, OntologyStore, RelationshipDecl};
+use super::{EndpointSpec, Enforcement, OntologyStore, RelationshipDecl};
 use crate::datatypes::values::Value;
 use crate::graph::constraints::EntityKind;
 use crate::graph::mutation::rel_constraint_gate::RowFolding;
@@ -41,7 +41,7 @@ pub(crate) fn max_bound(decl: &RelationshipDecl) -> Option<u64> {
 pub(crate) struct CardinalityRule {
     max: u64,
     severity: Enforcement,
-    domain: String,
+    domain: EndpointSpec,
 }
 
 impl CardinalityRule {
@@ -65,7 +65,7 @@ impl CardinalityRule {
         count: u64,
         tally: &mut Tally,
     ) {
-        if count <= self.max || !endpoint_accepted(store, &self.domain, source_type) {
+        if count <= self.max || !endpoint_accepted_any(store, self.domain.as_slice(), source_type) {
             return;
         }
         tally.flag(
@@ -215,12 +215,12 @@ pub(crate) fn stored_max_violations(graph: &DirGraph, rel_type: &str) -> u64 {
     let Some(decl) = graph.ontology.relationships.get(rel_type) else {
         return 0;
     };
-    let (Some(max), Some(domain)) = (max_bound(decl), decl.domain.as_deref()) else {
+    let (Some(max), Some(domain)) = (max_bound(decl), decl.domain.as_ref()) else {
         return 0;
     };
     let conn_key = InternedKey::from_str(rel_type);
     let mut over = 0;
-    for node_type in accepted_types(&graph.ontology, domain) {
+    for node_type in accepted_types_all(&graph.ontology, domain.as_slice()) {
         let Some(nodes) = graph.type_indices.get(&node_type) else {
             continue;
         };

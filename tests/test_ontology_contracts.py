@@ -593,3 +593,72 @@ def test_by_source_names_are_checked_for_unseen_properties(tmp_path):
     warnings = g.define_ontology(decl)
     assert any("siteFromm" in w and "MANAGED_BY" in w for w in warnings), warnings
     assert not any("'siteFrom'" in w for w in warnings), warnings
+
+
+def test_domain_and_range_as_list(tmp_path):
+    """Regression #250: domain and range accept a string or non-empty list of classes."""
+    g = kglite.KnowledgeGraph()
+    g.define_ontology(
+        {
+            "version": 1,
+            "enforcement": "error",
+            "classes": {"Certificate": {}, "Boat": {}, "Polar": {}, "Chart": {}, "Mark": {}},
+            "relationships": {
+                "HAS_POLAR": {"domain": ["Certificate", "Boat"], "range": ["Polar", "Chart"]},
+            },
+        }
+    )
+    g.cypher("CREATE (:Certificate)-[:HAS_POLAR]->(:Polar)")
+    g.cypher("CREATE (:Boat)-[:HAS_POLAR]->(:Chart)")
+    with pytest.raises(kglite.OntologyViolationError):
+        g.cypher("CREATE (:Mark)-[:HAS_POLAR]->(:Polar)")
+    with pytest.raises(kglite.OntologyViolationError):
+        g.cypher("CREATE (:Boat)-[:HAS_POLAR]->(:Mark)")
+
+    # SHOW ONTOLOGY and ontology() expose list for >=2 and bare string for 1.
+    rows = {r["name"]: r for r in g.cypher("SHOW ONTOLOGY").to_list()}
+    assert rows["HAS_POLAR"]["domain"] == ["Certificate", "Boat"]
+    assert rows["HAS_POLAR"]["range"] == ["Polar", "Chart"]
+    assert 'from="Certificate, Boat"' in g.describe()
+    assert 'to="Polar, Chart"' in g.describe()
+
+    # .kgl round-trip preserves multi-class domain/range.
+    path = str(tmp_path / "multi_endpoint.kgl")
+    g.save(path)
+    loaded = kglite.load(path)
+    assert loaded.ontology() == g.ontology()
+
+    # Malformed empty list is rejected.
+    with pytest.raises(ValueError, match="non-empty"):
+        g.define_ontology({"classes": {"A": {}}, "relationships": {"R": {"domain": []}}})
+
+
+def test_multi_class_domain_required_and_cardinality_dedup():
+    """Overlapping is_a classes are deduplicated; Required audit handles domain classes with 0 edges."""
+    g = kglite.KnowledgeGraph()
+    g.cypher("CREATE (:Certificate {id: 1}), (:Boat {id: 2}), (:Polar {id: 3})")
+    g.cypher("MATCH (c:Certificate {id: 1}), (p:Polar {id: 3}) CREATE (c)-[:HAS_POLAR]->(p)")
+    g.define_ontology(
+        {
+            "version": 1,
+            "classes": {
+                "Vessel": {"abstract": True},
+                "Boat": {"is_a": "Vessel"},
+                "Certificate": {},
+                "Polar": {},
+            },
+            "relationships": {
+                "HAS_POLAR": {
+                    # Boat is also a descendant of Vessel — must not be counted twice.
+                    "domain": ["Certificate", "Vessel", "Boat"],
+                    "range": "Polar",
+                    "required": True,
+                    "cardinality": {"max": 1},
+                }
+            },
+        }
+    )
+    # Boat has zero HAS_POLAR edges while Certificate has one: must audit cleanly
+    # (no DirectionMismatch) and count total == 2 (not 3).
+    assert line(g, "HAS_POLAR.required") == (1, 0, 2)
+    assert line(g, "HAS_POLAR.cardinality") == (0, 0, 2)

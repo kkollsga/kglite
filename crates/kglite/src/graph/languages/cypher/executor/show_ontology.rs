@@ -108,8 +108,18 @@ pub(crate) fn show_ontology_result_set(graph: &DirGraph) -> ResultSet {
             ("name", Value::String(name.clone())),
             ("is_a", Value::Null),
             ("abstract", Value::Null),
-            ("domain", opt(&decl.domain)),
-            ("range", opt(&decl.range)),
+            (
+                "domain",
+                decl.domain
+                    .as_ref()
+                    .map_or(Value::Null, |spec| spec.to_cypher_value()),
+            ),
+            (
+                "range",
+                decl.range
+                    .as_ref()
+                    .map_or(Value::Null, |spec| spec.to_cypher_value()),
+            ),
             ("enforcement", Value::String(decl.enforcement_summary())),
             ("exempt", opt(&decl.exempt_summary())),
             (

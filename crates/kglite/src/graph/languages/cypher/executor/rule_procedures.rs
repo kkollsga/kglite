@@ -290,14 +290,27 @@ pub(super) fn execute_missing_required_edge(
         OUTBOUND,
         "missing_required_edge",
     )?;
-    let nodes = type_indices(graph, &node_type)?;
-    let edge_key = InternedKey::from_str(&edge_type);
+    missing_required_edge_for_type(graph, &node_type, &edge_type, &yield_var)
+}
+
+/// Core scan for `missing_required_edge` without `validate_direction`. Used by
+/// declaration-driven ontology audits where one class in a multi-class or
+/// supertype `domain` may legitimately have zero edges of `edge_type` yet
+/// while another class in the same domain already has edges.
+pub(super) fn missing_required_edge_for_type(
+    graph: &DirGraph,
+    node_type: &str,
+    edge_type: &str,
+    yield_var: &str,
+) -> Result<Vec<ResultRow>, String> {
+    let nodes = type_indices(graph, node_type)?;
+    let edge_key = InternedKey::from_str(edge_type);
 
     let mut rows = Vec::new();
     for nidx in nodes.iter() {
-        let has_edge = has_edge_of_type(graph, nidx, Direction::Outgoing, &edge_type, edge_key);
+        let has_edge = has_edge_of_type(graph, nidx, Direction::Outgoing, edge_type, edge_key);
         if !has_edge {
-            rows.push(make_node_row(&yield_var, nidx));
+            rows.push(make_node_row(yield_var, nidx));
         }
     }
     Ok(rows)

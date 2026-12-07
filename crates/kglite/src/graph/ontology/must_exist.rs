@@ -43,9 +43,9 @@ use petgraph::graph::{EdgeIndex, NodeIndex};
 use petgraph::Direction;
 
 use super::node_gate::{is_provisional_stub, Tally};
-use super::predicates::{endpoint_accepted, has_secondary_label};
+use super::predicates::{endpoint_accepted, endpoint_accepted_any, has_secondary_label};
 use super::violation::{OntologyRule, OntologyViolation};
-use super::{Enforcement, OntologyStore, RelationshipDecl};
+use super::{EndpointSpec, Enforcement, OntologyStore, RelationshipDecl};
 use crate::graph::constraints::EntityKind;
 use crate::graph::schema::{DirGraph, InternedKey};
 use crate::graph::storage::{GraphRead, GraphWrite};
@@ -77,7 +77,7 @@ impl TxLog {
 
 /// The must-exist rules one relationship declaration enrols.
 struct MustRule {
-    domain: Option<String>,
+    domain: Option<EndpointSpec>,
     required: Option<Enforcement>,
     /// `exempt['required']`: classes (widened over descendants) and
     /// secondary-label names whose nodes owe no outgoing edge.
@@ -246,12 +246,12 @@ impl Judge<'_> {
             return;
         }
         let (Some(domain), Some(source_type)) = (
-            rule.domain.as_deref(),
+            rule.domain.as_ref(),
             self.type_name(node).map(str::to_string),
         ) else {
             return;
         };
-        if !endpoint_accepted(&self.graph.ontology, domain, &source_type) {
+        if !endpoint_accepted_any(&self.graph.ontology, domain.as_slice(), &source_type) {
             return;
         }
         if self
@@ -631,8 +631,10 @@ pub(crate) fn stored_violations(
     let mut tally = Tally::counting();
     let mut created: Vec<NodeIndex> = Vec::new();
     for (_, rule) in rules.by_rel.values() {
-        if let (true, Some(domain)) = (rule.degree_rule(), rule.domain.as_deref()) {
-            for node_type in super::predicates::accepted_types(&graph.ontology, domain) {
+        if let (true, Some(domain)) = (rule.degree_rule(), rule.domain.as_ref()) {
+            for node_type in
+                super::predicates::accepted_types_all(&graph.ontology, domain.as_slice())
+            {
                 if let Some(nodes) = graph.type_indices.get(&node_type) {
                     created.extend(nodes.iter());
                 }

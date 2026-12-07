@@ -32,15 +32,15 @@ use std::collections::{BTreeMap, HashMap};
 use petgraph::graph::NodeIndex;
 
 use super::rule_procedures::{
-    execute_cardinality_violation, execute_inverse_violation, execute_missing_required_edge,
-    execute_transitivity_violation, require_node_yield, type_indices,
+    execute_cardinality_violation, execute_inverse_violation, execute_transitivity_violation,
+    missing_required_edge_for_type, require_node_yield, type_indices,
 };
 use crate::datatypes::values::Value;
 use crate::graph::core::iterators::GraphEdgeRef;
 use crate::graph::languages::cypher::ast::YieldItem;
 use crate::graph::languages::cypher::result::ResultRow;
 use crate::graph::ontology::distinct_gate;
-use crate::graph::ontology::predicates::{self, accepted_types, has_secondary_label};
+use crate::graph::ontology::predicates::{self, accepted_types_all, has_secondary_label};
 use crate::graph::ontology::RelationshipDecl;
 use crate::graph::schema::{DirGraph, InternedKey};
 use crate::graph::storage::GraphRead;
@@ -433,18 +433,19 @@ fn check_rows(
             )))
         }
         DeclaredCheck::Required => {
-            let Some(domain) = decl.domain.as_deref() else {
+            let Some(domain) = decl.domain.as_ref() else {
                 return Ok(CheckOutcome::plain(Vec::new()));
             };
+            let node_var = require_node_yield(yield_items, "missing_required_edge", "node")?;
             let mut rows = Vec::new();
-            for node_type in accepted_types(store, domain) {
+            for node_type in accepted_types_all(store, domain.as_slice()) {
                 if !live(graph, &node_type) {
                     continue;
                 }
-                let params = string_params(&[("type", &node_type), ("edge", rel)]);
-                rows.extend(execute_missing_required_edge(graph, &params, yield_items)?);
+                rows.extend(missing_required_edge_for_type(
+                    graph, &node_type, rel, &node_var,
+                )?);
             }
-            let node_var = require_node_yield(yield_items, "missing_required_edge", "node")?;
             let exempt = rows
                 .iter()
                 .map(|row| {
@@ -499,12 +500,12 @@ fn check_rows(
             })
         }
         DeclaredCheck::Cardinality => {
-            let Some(domain) = decl.domain.as_deref() else {
+            let Some(domain) = decl.domain.as_ref() else {
                 return Ok(CheckOutcome::plain(Vec::new()));
             };
             let card = decl.cardinality.expect("gated on presence");
             let mut rows = Vec::new();
-            for node_type in accepted_types(store, domain) {
+            for node_type in accepted_types_all(store, domain.as_slice()) {
                 if !live(graph, &node_type) {
                     continue;
                 }
@@ -1032,10 +1033,10 @@ fn check_total(
         | DeclaredCheck::PropertyTypes
         | DeclaredCheck::PropertyValues => edges_judged_by(graph, edges, decl, check),
         DeclaredCheck::Required | DeclaredCheck::Cardinality => {
-            let Some(domain) = decl.domain.as_deref() else {
+            let Some(domain) = decl.domain.as_ref() else {
                 return 0;
             };
-            accepted_types(&graph.ontology, domain)
+            accepted_types_all(&graph.ontology, domain.as_slice())
                 .iter()
                 .filter_map(|t| type_indices(graph, t).ok())
                 .map(|nodes| nodes.iter().count())

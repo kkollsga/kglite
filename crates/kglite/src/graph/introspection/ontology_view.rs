@@ -70,16 +70,17 @@ pub(super) fn write_ontology(xml: &mut String, graph: &DirGraph, focus: Option<&
             || [&decl.domain, &decl.range]
                 .into_iter()
                 .flatten()
+                .flat_map(|spec| spec.iter())
                 .any(|endpoint| in_focus(endpoint));
         if !touches_focus {
             continue;
         }
         let mut attrs = format!("name=\"{}\"", xml_escape(name));
         if let Some(d) = &decl.domain {
-            attrs.push_str(&format!(" from=\"{}\"", xml_escape(d)));
+            attrs.push_str(&format!(" from=\"{}\"", xml_escape(&d.display_list())));
         }
         if let Some(r) = &decl.range {
-            attrs.push_str(&format!(" to=\"{}\"", xml_escape(r)));
+            attrs.push_str(&format!(" to=\"{}\"", xml_escape(&r.display_list())));
         }
         if let Some(inv) = &decl.inverse_name {
             attrs.push_str(&format!(" inverse=\"{}\"", xml_escape(inv)));

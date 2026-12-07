@@ -183,13 +183,19 @@ impl RelRules {
         let mut out = Vec::new();
         if let Some(severity) = self.domain {
             if domain_violated(store, &self.decl, source_type) {
+                let declared = self
+                    .decl
+                    .domain
+                    .as_ref()
+                    .map(|d| d.display_list())
+                    .unwrap_or_default();
                 out.push((
                     severity,
                     self.endpoint_violation(
                         OntologyRule::Domain,
                         rel_type,
                         ("source", source_type),
-                        self.decl.domain.as_deref().unwrap_or_default(),
+                        &declared,
                         severity,
                     ),
                 ));
@@ -197,13 +203,19 @@ impl RelRules {
         }
         if let Some(severity) = self.range {
             if range_violated(store, &self.decl, target_type) {
+                let declared = self
+                    .decl
+                    .range
+                    .as_ref()
+                    .map(|r| r.display_list())
+                    .unwrap_or_default();
                 out.push((
                     severity,
                     self.endpoint_violation(
                         OntologyRule::Range,
                         rel_type,
                         ("target", target_type),
-                        self.decl.range.as_deref().unwrap_or_default(),
+                        &declared,
                         severity,
                     ),
                 ));

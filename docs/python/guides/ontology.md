@@ -68,6 +68,7 @@ KGLite checks the rules below when it installs a declaration.
 
 ### Relationship declarations
 
+- `domain` and `range` accept either a single class name or a non-empty list of class names (e.g. `"domain": ["Certificate", "Boat"]`). Each listed class widens to its declared descendants, and the accepted set is their deduplicated union.
 - `cardinality` / `required` describe **outgoing** edges of the domain type.
 - `symmetric: True` lowers to an inverse check of the relationship against itself.
 - `distinct` declares pair uniqueness. See [Pair uniqueness](#pair-uniqueness).
@@ -245,7 +246,7 @@ CALL missing_required_edge() YIELD node, rule
 CALL inverse_violation() YIELD a, b, rule
 ```
 
-A `domain`/`range` naming an **abstract class widens to its declared descendants**. This is the union-endpoint case a flat schema cannot declare. `MANAGED_BY` from six concrete source types becomes `domain: "Agreement"`, and the existing checks finally reach it.
+A `domain`/`range` naming an **abstract class widens to its declared descendants**, and a list of classes (`"domain": ["Certificate", "Boat"]`) widens to the deduplicated union of every listed class and its descendants. `MANAGED_BY` from six concrete source types can be declared either via a shared abstract parent (`domain: "Agreement"`) or by listing the types directly.
 
 ### The scorecard
 

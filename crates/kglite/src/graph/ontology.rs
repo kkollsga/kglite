@@ -187,12 +187,98 @@ pub struct ClassDecl {
     pub by: Option<String>,
 }
 
+/// One or more class names declared as a relationship's `domain` or `range`.
+///
+/// Serializes as a bare JSON string when it holds one class and as a JSON
+/// array when it holds two or more, so single-class ontologies remain
+/// byte-identical in `.kgl`, WAL, and JSON outputs. Deserializes from either
+/// a string or a list of strings.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct EndpointSpec(Vec<String>);
+
+impl EndpointSpec {
+    pub fn new(classes: Vec<String>) -> Self {
+        Self(classes)
+    }
+
+    pub fn single(class: impl Into<String>) -> Self {
+        Self(vec![class.into()])
+    }
+
+    pub fn as_slice(&self) -> &[String] {
+        &self.0
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn iter(&self) -> std::slice::Iter<'_, String> {
+        self.0.iter()
+    }
+
+    pub fn display_list(&self) -> String {
+        self.0.join(", ")
+    }
+
+    pub(crate) fn to_cypher_value(&self) -> Value {
+        match self.0.as_slice() {
+            [] => Value::Null,
+            [one] => Value::String(one.clone()),
+            many => Value::List(many.iter().cloned().map(Value::String).collect()),
+        }
+    }
+}
+
+impl From<String> for EndpointSpec {
+    fn from(class: String) -> Self {
+        Self::single(class)
+    }
+}
+
+impl From<&str> for EndpointSpec {
+    fn from(class: &str) -> Self {
+        Self::single(class)
+    }
+}
+
+impl From<Vec<String>> for EndpointSpec {
+    fn from(classes: Vec<String>) -> Self {
+        Self(classes)
+    }
+}
+
+impl Serialize for EndpointSpec {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if self.0.len() == 1 {
+            serializer.serialize_str(&self.0[0])
+        } else {
+            self.0.serialize(serializer)
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for EndpointSpec {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum OneOrMany {
+            One(String),
+            Many(Vec<String>),
+        }
+        match OneOrMany::deserialize(deserializer)? {
+            OneOrMany::One(s) => Ok(Self(vec![s])),
+            OneOrMany::Many(v) => Ok(Self(v)),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct RelationshipDecl {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub domain: Option<String>,
+    pub domain: Option<EndpointSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub range: Option<String>,
+    pub range: Option<EndpointSpec>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub required_properties: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -478,9 +564,16 @@ impl OntologyStore {
             }
         }
         for (name, decl) in &self.relationships {
-            for endpoint in [&decl.domain, &decl.range].into_iter().flatten() {
-                if endpoint.is_empty() {
-                    return Err(format!("relationship '{name}': empty endpoint name"));
+            for (side, endpoint) in [("domain", &decl.domain), ("range", &decl.range)] {
+                if let Some(spec) = endpoint {
+                    if spec.is_empty() {
+                        return Err(format!("relationship '{name}': empty {side} list"));
+                    }
+                    for class in spec.iter() {
+                        if class.is_empty() {
+                            return Err(format!("relationship '{name}': empty endpoint name"));
+                        }
+                    }
                 }
             }
             if decl.transitive && decl.ancestry {
@@ -907,8 +1000,8 @@ fn relationship_from_value(
     }
     let exempt = exempt_from_value(name, map.get("exempt"))?;
     Ok(RelationshipDecl {
-        domain: opt_string(map, "domain", name)?,
-        range: opt_string(map, "range", name)?,
+        domain: opt_endpoint(map, "domain", name)?,
+        range: opt_endpoint(map, "range", name)?,
         required_properties,
         property_types,
         property_values,
@@ -1013,6 +1106,48 @@ pub(super) fn as_map(value: &Value) -> Option<&crate::datatypes::PropMap> {
     match value {
         Value::Map(map) => Some(map),
         _ => None,
+    }
+}
+
+fn opt_endpoint(
+    map: &crate::datatypes::PropMap,
+    key: &str,
+    ctx: &str,
+) -> Result<Option<EndpointSpec>, String> {
+    match map.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) if !s.is_empty() => Ok(Some(EndpointSpec::single(s.clone()))),
+        Some(Value::String(_)) => Err(format!("relationship '{ctx}': empty endpoint name")),
+        Some(Value::List(items)) => {
+            if items.is_empty() {
+                return Err(format!(
+                    "'{ctx}': '{key}' must be a non-empty string or list of strings"
+                ));
+            }
+            let mut classes = Vec::with_capacity(items.len());
+            let mut seen = std::collections::HashSet::with_capacity(items.len());
+            for item in items {
+                match item {
+                    Value::String(s) if !s.is_empty() => {
+                        if seen.insert(s.as_str()) {
+                            classes.push(s.clone());
+                        }
+                    }
+                    Value::String(_) => {
+                        return Err(format!("relationship '{ctx}': empty endpoint name"));
+                    }
+                    _ => {
+                        return Err(format!(
+                            "'{ctx}': '{key}' must be a string or list of strings"
+                        ));
+                    }
+                }
+            }
+            Ok(Some(EndpointSpec::new(classes)))
+        }
+        Some(_) => Err(format!(
+            "'{ctx}': '{key}' must be a string or list of strings"
+        )),
     }
 }
 
@@ -1387,5 +1522,55 @@ mod tests {
             && s.relationships
                 .values()
                 .all(|r| r.enforcement_overrides.is_empty())
+    }
+
+    #[test]
+    fn domain_and_range_accept_string_or_list_and_preserve_single_string_json() {
+        let store = parse(
+            r#"{"classes": {"Certificate": {}, "Boat": {}, "Polar": {}, "Chart": {}},
+                "relationships": {
+                    "HAS_POLAR": {"domain": ["Certificate", "Boat", "Boat"], "range": ["Polar"]},
+                    "USES": {"domain": "Boat", "range": ["Polar", "Chart"]}
+                }}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            store.relationships["HAS_POLAR"]
+                .domain
+                .as_ref()
+                .unwrap()
+                .as_slice(),
+            &["Certificate", "Boat"]
+        );
+        assert_eq!(
+            store.relationships["HAS_POLAR"]
+                .range
+                .as_ref()
+                .unwrap()
+                .as_slice(),
+            &["Polar"]
+        );
+        // Single-entry list serializes as bare string; multi-entry as array.
+        let doc = ontology_to_json(&store).unwrap();
+        assert_eq!(
+            doc["relationships"]["HAS_POLAR"]["domain"],
+            serde_json::json!(["Certificate", "Boat"])
+        );
+        assert_eq!(
+            doc["relationships"]["HAS_POLAR"]["range"],
+            serde_json::json!("Polar")
+        );
+        let back = ontology_from_json(&doc.to_string()).unwrap();
+        assert_eq!(back, store);
+
+        // Empty list, empty string, and non-strings are refused.
+        for bad in [
+            r#"{"relationships": {"R": {"domain": []}}}"#,
+            r#"{"relationships": {"R": {"domain": [""]}}}"#,
+            r#"{"relationships": {"R": {"range": [42]}}}"#,
+            r#"{"relationships": {"R": {"domain": 7}}}"#,
+        ] {
+            assert!(parse(bad).is_err(), "expected error for: {bad}");
+        }
     }
 }

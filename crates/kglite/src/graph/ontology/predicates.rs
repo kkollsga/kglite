@@ -46,6 +46,21 @@ pub fn accepted_types(store: &OntologyStore, class_or_type: &str) -> Vec<String>
     out
 }
 
+/// Deduplicated union of [`accepted_types`] across every entry in `classes` —
+/// the full set of accepted primary types for a multi-class `domain` or `range`.
+pub fn accepted_types_all(store: &OntologyStore, classes: &[String]) -> Vec<String> {
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for class in classes {
+        for ty in accepted_types(store, class) {
+            if seen.insert(ty.clone()) {
+                out.push(ty);
+            }
+        }
+    }
+    out
+}
+
 /// Whether a node of primary type `actual` satisfies a declaration naming
 /// `declared` — `declared` itself or any declared descendant of it.
 /// Equivalent to `accepted_types(store, declared).contains(actual)` without
@@ -56,6 +71,14 @@ pub fn endpoint_accepted(store: &OntologyStore, declared: &str, actual: &str) ->
             .ancestors(actual)
             .iter()
             .any(|ancestor| ancestor == declared)
+}
+
+/// Whether `actual` satisfies any class in `declared` (including its declared
+/// descendants).
+pub fn endpoint_accepted_any(store: &OntologyStore, declared: &[String], actual: &str) -> bool {
+    declared
+        .iter()
+        .any(|class| endpoint_accepted(store, class, actual))
 }
 
 /// The closed-label rule for one node. `true` when the store does not close
@@ -329,15 +352,15 @@ pub fn source_exempt(
 /// `true` when the declaration names a domain and `source_type` is outside it.
 pub fn domain_violated(store: &OntologyStore, decl: &RelationshipDecl, source_type: &str) -> bool {
     decl.domain
-        .as_deref()
-        .is_some_and(|d| !endpoint_accepted(store, d, source_type))
+        .as_ref()
+        .is_some_and(|d| !endpoint_accepted_any(store, d.as_slice(), source_type))
 }
 
 /// `true` when the declaration names a range and `target_type` is outside it.
 pub fn range_violated(store: &OntologyStore, decl: &RelationshipDecl, target_type: &str) -> bool {
     decl.range
-        .as_deref()
-        .is_some_and(|r| !endpoint_accepted(store, r, target_type))
+        .as_ref()
+        .is_some_and(|r| !endpoint_accepted_any(store, r.as_slice(), target_type))
 }
 
 #[cfg(test)]

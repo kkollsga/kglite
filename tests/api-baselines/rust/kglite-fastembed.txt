@@ -5341,6 +5341,34 @@ impl serde_core::ser::Serialize for kglite::api::EdgeData
 pub fn kglite::api::EdgeData::serialize<S: serde_core::ser::Serializer>(&self, S) -> core::result::Result<<S as serde_core::ser::Serializer>::Ok, <S as serde_core::ser::Serializer>::Error>
 impl<'de> serde_core::de::Deserialize<'de> for kglite::api::EdgeData
 pub fn kglite::api::EdgeData::deserialize<D: serde_core::de::Deserializer<'de>>(D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
+pub struct kglite::api::EndpointSpec(_)
+impl kglite::api::EndpointSpec
+pub fn kglite::api::EndpointSpec::as_slice(&self) -> &[alloc::string::String]
+pub fn kglite::api::EndpointSpec::display_list(&self) -> alloc::string::String
+pub fn kglite::api::EndpointSpec::is_empty(&self) -> bool
+pub fn kglite::api::EndpointSpec::iter(&self) -> core::slice::iter::Iter<'_, alloc::string::String>
+pub fn kglite::api::EndpointSpec::new(alloc::vec::Vec<alloc::string::String>) -> Self
+pub fn kglite::api::EndpointSpec::single(impl core::convert::Into<alloc::string::String>) -> Self
+impl core::clone::Clone for kglite::api::EndpointSpec
+pub fn kglite::api::EndpointSpec::clone(&self) -> kglite::api::EndpointSpec
+impl core::cmp::Eq for kglite::api::EndpointSpec
+impl core::cmp::PartialEq for kglite::api::EndpointSpec
+pub fn kglite::api::EndpointSpec::eq(&self, &kglite::api::EndpointSpec) -> bool
+impl core::convert::From<&str> for kglite::api::EndpointSpec
+pub fn kglite::api::EndpointSpec::from(&str) -> Self
+impl core::convert::From<alloc::string::String> for kglite::api::EndpointSpec
+pub fn kglite::api::EndpointSpec::from(alloc::string::String) -> Self
+impl core::convert::From<alloc::vec::Vec<alloc::string::String>> for kglite::api::EndpointSpec
+pub fn kglite::api::EndpointSpec::from(alloc::vec::Vec<alloc::string::String>) -> Self
+impl core::default::Default for kglite::api::EndpointSpec
+pub fn kglite::api::EndpointSpec::default() -> kglite::api::EndpointSpec
+impl core::fmt::Debug for kglite::api::EndpointSpec
+pub fn kglite::api::EndpointSpec::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for kglite::api::EndpointSpec
+impl serde_core::ser::Serialize for kglite::api::EndpointSpec
+pub fn kglite::api::EndpointSpec::serialize<S: serde_core::ser::Serializer>(&self, S) -> core::result::Result<<S as serde_core::ser::Serializer>::Ok, <S as serde_core::ser::Serializer>::Error>
+impl<'de> serde_core::de::Deserialize<'de> for kglite::api::EndpointSpec
+pub fn kglite::api::EndpointSpec::deserialize<D: serde_core::de::Deserializer<'de>>(D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
 pub struct kglite::api::ExploreOptions
 pub kglite::api::ExploreOptions::include_source: bool
 pub kglite::api::ExploreOptions::max_depth: usize
@@ -5820,7 +5848,7 @@ pub kglite::api::RelationshipDecl::by_source: alloc::collections::btree::map::BT
 pub kglite::api::RelationshipDecl::cardinality: core::option::Option<kglite::api::CardinalityDecl>
 pub kglite::api::RelationshipDecl::description: core::option::Option<alloc::string::String>
 pub kglite::api::RelationshipDecl::distinct: core::option::Option<kglite::api::DistinctDecl>
-pub kglite::api::RelationshipDecl::domain: core::option::Option<alloc::string::String>
+pub kglite::api::RelationshipDecl::domain: core::option::Option<kglite::api::EndpointSpec>
 pub kglite::api::RelationshipDecl::enforcement: kglite::api::Enforcement
 pub kglite::api::RelationshipDecl::enforcement_overrides: alloc::collections::btree::map::BTreeMap<alloc::string::String, kglite::api::Enforcement>
 pub kglite::api::RelationshipDecl::exempt: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::vec::Vec<alloc::string::String>>
@@ -5828,7 +5856,7 @@ pub kglite::api::RelationshipDecl::inverse_enforced: bool
 pub kglite::api::RelationshipDecl::inverse_name: core::option::Option<alloc::string::String>
 pub kglite::api::RelationshipDecl::property_types: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 pub kglite::api::RelationshipDecl::property_values: alloc::collections::btree::map::BTreeMap<alloc::string::String, kglite::api::ValueContract>
-pub kglite::api::RelationshipDecl::range: core::option::Option<alloc::string::String>
+pub kglite::api::RelationshipDecl::range: core::option::Option<kglite::api::EndpointSpec>
 pub kglite::api::RelationshipDecl::required: bool
 pub kglite::api::RelationshipDecl::required_properties: alloc::vec::Vec<alloc::string::String>
 pub kglite::api::RelationshipDecl::symmetric: bool
