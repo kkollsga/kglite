@@ -290,65 +290,6 @@ impl StringInterner {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn raw_collision_is_typed_and_keeps_first_mapping() {
-        let mut interner = StringInterner::new();
-        let key = InternedKey::from_str("second");
-        interner.try_register(key, "first").unwrap();
-        let err = interner.try_register(key, "second").unwrap_err();
-        assert_eq!(err.key, key.as_u64());
-        assert_eq!(err.existing, "first");
-        assert_eq!(err.conflicting, "second");
-        assert_eq!(interner.resolve(key), "first");
-        assert_eq!(interner.try_resolve_to_key("second"), None);
-    }
-
-    #[test]
-    fn batch_validation_detects_internal_collision_without_mutation() {
-        let mut interner = StringInterner::new();
-        let key = InternedKey::from_str("incoming");
-        interner
-            .try_register(key, "existing-with-forced-key")
-            .unwrap();
-        let before: Vec<_> = interner.iter().map(|(k, v)| (k, v.to_string())).collect();
-        assert!(interner.validate_names(["ordinary", "incoming"]).is_err());
-        let after: Vec<_> = interner.iter().map(|(k, v)| (k, v.to_string())).collect();
-        assert_eq!(after, before);
-    }
-
-    #[test]
-    fn serde_collision_is_a_deserializer_error() {
-        let incoming = "persisted-name";
-        let mut interner = StringInterner::new();
-        interner
-            .try_register(InternedKey::from_str(incoming), "conflicting-existing")
-            .unwrap();
-        let bytes = crate::serde_codec::encode_versioned(
-            crate::serde_codec::CURRENT_CODEC,
-            incoming,
-            u64::MAX,
-        )
-        .unwrap();
-        let guard = SerdeDeserializeGuard::new(&mut interner);
-        let decoded = crate::serde_codec::decode_exact_with::<InternedKey>(
-            crate::serde_codec::CURRENT_CODEC,
-            &bytes,
-            bytes.len() as u64,
-            crate::serde_codec::DecodeLimits::new(u64::MAX, u64::MAX),
-        );
-        drop(guard);
-        assert!(decoded.is_err());
-        assert_eq!(
-            interner.resolve(InternedKey::from_str(incoming)),
-            "conflicting-existing"
-        );
-    }
-}
-
 // ─── Thread-local serde support ───────────────────────────────────────────────
 
 /// Whether `PropertyStorage::Serialize` should emit empty maps (v3 topology mode).
@@ -418,5 +359,64 @@ impl StripPropertiesGuard {
 impl Drop for StripPropertiesGuard {
     fn drop(&mut self) {
         crate::graph::tls::try_with_if_init(|tls| tls.strip_properties.set(false));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn raw_collision_is_typed_and_keeps_first_mapping() {
+        let mut interner = StringInterner::new();
+        let key = InternedKey::from_str("second");
+        interner.try_register(key, "first").unwrap();
+        let err = interner.try_register(key, "second").unwrap_err();
+        assert_eq!(err.key, key.as_u64());
+        assert_eq!(err.existing, "first");
+        assert_eq!(err.conflicting, "second");
+        assert_eq!(interner.resolve(key), "first");
+        assert_eq!(interner.try_resolve_to_key("second"), None);
+    }
+
+    #[test]
+    fn batch_validation_detects_internal_collision_without_mutation() {
+        let mut interner = StringInterner::new();
+        let key = InternedKey::from_str("incoming");
+        interner
+            .try_register(key, "existing-with-forced-key")
+            .unwrap();
+        let before: Vec<_> = interner.iter().map(|(k, v)| (k, v.to_string())).collect();
+        assert!(interner.validate_names(["ordinary", "incoming"]).is_err());
+        let after: Vec<_> = interner.iter().map(|(k, v)| (k, v.to_string())).collect();
+        assert_eq!(after, before);
+    }
+
+    #[test]
+    fn serde_collision_is_a_deserializer_error() {
+        let incoming = "persisted-name";
+        let mut interner = StringInterner::new();
+        interner
+            .try_register(InternedKey::from_str(incoming), "conflicting-existing")
+            .unwrap();
+        let bytes = crate::serde_codec::encode_versioned(
+            crate::serde_codec::CURRENT_CODEC,
+            incoming,
+            u64::MAX,
+        )
+        .unwrap();
+        let guard = SerdeDeserializeGuard::new(&mut interner);
+        let decoded = crate::serde_codec::decode_exact_with::<InternedKey>(
+            crate::serde_codec::CURRENT_CODEC,
+            &bytes,
+            bytes.len() as u64,
+            crate::serde_codec::DecodeLimits::new(u64::MAX, u64::MAX),
+        );
+        drop(guard);
+        assert!(decoded.is_err());
+        assert_eq!(
+            interner.resolve(InternedKey::from_str(incoming)),
+            "conflicting-existing"
+        );
     }
 }
