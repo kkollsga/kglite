@@ -162,6 +162,15 @@ fn enforce_schema_lock(
         graph.schema_definition.as_ref(),
         &|property| {
             graph.ontology.class_declares_property(node_type, property)
+                || (graph.has_secondary_labels
+                    && graph.ontology.has_any_label_classes()
+                    && graph.node_labels(node_idx).iter().skip(1).any(|&key| {
+                        graph.interner.try_resolve(key).is_some_and(|l| {
+                            graph
+                                .ontology
+                                .any_label_class_declares_property(l, property)
+                        })
+                    }))
                 || crate::graph::features::temporal::declarations::node_names_bound(
                     graph, node_idx, property,
                 )

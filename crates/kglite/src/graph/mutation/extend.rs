@@ -390,14 +390,41 @@ fn merge_rows(
         })
         .map(|((conn_type, _, _), group)| (conn_type.clone(), group.source_type.clone()))
         .collect();
+    let any_label_active = target.ontology.has_any_label_classes()
+        && !label_carriers.is_empty()
+        && (target.ontology_node_gate || target.ontology_rel_gate || target.ontology_tx_gate);
     gate_node_groups(target, &node_groups, conflict_mode)?;
-    gate_edge_groups(target, &edge_groups, &owned, conflict_mode)?;
+    if !any_label_active {
+        gate_edge_groups(target, &edge_groups, &owned, conflict_mode)?;
+    }
     let empty_labels = gate_label_carriers(target, &node_groups, &label_carriers, conflict_mode)?;
     report.warnings.extend(empty_labels.warning());
-    write_node_groups(target, source, node_groups, conflict_handling, report)?;
-    union_labels(target, label_carriers, report)?;
-    copy_spatial_configs(target, source);
-    merge_edge_groups(target, edge_groups, &owned, conflict_handling, report)
+    if !any_label_active {
+        write_node_groups(target, source, node_groups, conflict_handling, report)?;
+        let _ = union_labels(target, label_carriers, report);
+        copy_spatial_configs(target, source);
+        return merge_edge_groups(target, edge_groups, &owned, conflict_handling, report);
+    }
+
+    // When `source` carries secondary labels and `target` enforces
+    // `applies_to: "any_label"` rules, edge endpoint/cardinality gates need
+    // the new nodes and unioned secondary labels already present, and any
+    // node, edge, or secondary-label refusal must roll back the entire merge
+    // atomically.
+    let snapshot = target.fork_transaction();
+    let outcome = (|| -> Result<(), String> {
+        write_node_groups(target, source, node_groups, conflict_handling, report)?;
+        let touched = union_labels(target, label_carriers, report);
+        judge_unioned_labels(target, &touched, report)?;
+        copy_spatial_configs(target, source);
+        merge_edge_groups(target, edge_groups, &owned, conflict_handling, report)
+    })();
+    if outcome.is_err() {
+        let parked = target.pending_constraint_violation.take();
+        *target = snapshot;
+        target.pending_constraint_violation = parked;
+    }
+    outcome
 }
 
 /// Judge each node the label union will give a label declared in the target
@@ -561,7 +588,7 @@ fn union_labels(
     target: &mut DirGraph,
     label_carriers: Vec<(String, Value, Vec<String>)>,
     report: &mut ExtendReport,
-) -> Result<(), String> {
+) -> Vec<petgraph::graph::NodeIndex> {
     let mut touched = Vec::new();
     for (node_type, id, secondaries) in label_carriers {
         if let Some(target_idx) = target.lookup_by_id(&node_type, &id) {
@@ -578,12 +605,40 @@ fn union_labels(
             }
         }
     }
-    if !touched.is_empty() {
-        let (_, warns) = target.checked_label_mutation(&touched, true, |_| Ok(()))?;
-        for w in warns {
-            report.warnings.push(w);
+    touched
+}
+
+/// Judge nodes that newly gained secondary labels during `extend_graph` under
+/// the active `any_label` write gates. Must-exist rules (`required` /
+/// `cardinality.min`) are recorded on `ontology_tx` and judged by the
+/// enclosing `checked_bulk_write` or transaction commit once all edges have
+/// landed.
+fn judge_unioned_labels(
+    target: &mut DirGraph,
+    touched: &[petgraph::graph::NodeIndex],
+    report: &mut ExtendReport,
+) -> Result<(), String> {
+    if touched.is_empty() {
+        return Ok(());
+    }
+    for &idx in touched {
+        target.note_ontology_touch(idx);
+        target.note_tx_node_created(idx);
+        if target.ontology_rel_gate {
+            let outgoing: Vec<petgraph::graph::EdgeIndex> = target
+                .graph
+                .edges_directed(idx, petgraph::Direction::Outgoing)
+                .map(|er| er.id())
+                .collect();
+            for edge_idx in outgoing {
+                target.note_ontology_edge_touch(edge_idx);
+            }
         }
     }
+    let mut tally = crate::graph::ontology::node_gate::Tally::default();
+    target.judge_touched_nodes(&mut tally)?;
+    target.judge_touched_edges(&mut tally)?;
+    report.warnings.extend(tally.warnings());
     Ok(())
 }
 

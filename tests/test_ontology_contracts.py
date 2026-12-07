@@ -744,3 +744,120 @@ def test_default_primary_only_and_closed_labels_unchanged():
     # undeclared tag labels (:Tag) are still accepted under closed_labels.
     g.cypher("CREATE (:Dog:Animal:Tag)")
     assert g.cypher("MATCH (d:Dog:Animal:Tag) RETURN count(d) AS c").to_list() == [{"c": 1}]
+
+
+def test_any_label_extend_bulk_updates_tx_and_locked_schema():
+    """Post-0.21.10 review regressions: extend atomicity/ordering, bulk updates, tx must_exist, lock_schema."""
+    # 1. extend() rolls back atomically on any_label refusal and accepts valid node+edge merges.
+    target = kglite.KnowledgeGraph()
+    target.define_ontology(
+        {
+            "version": 1,
+            "enforcement": "error",
+            "classes": {
+                "Boat": {},
+                "Polar": {},
+                "SailingVessel": {
+                    "applies_to": "any_label",
+                    "required_properties": ["sail_area"],
+                    "property_types": {"sail_area": "float"},
+                },
+            },
+            "relationships": {
+                "HAS_POLAR": {
+                    "domain": "SailingVessel",
+                    "range": "Polar",
+                    "required": True,
+                }
+            },
+        }
+    )
+    bad = kglite.KnowledgeGraph()
+    bad.cypher("CREATE (b:Boat:SailingVessel {id: 1}), (p:Polar {id: 10}), (b)-[:HAS_POLAR]->(p)")
+    with pytest.raises(kglite.OntologyViolationError):
+        target.extend(bad)
+    assert target.cypher("MATCH (n) RETURN count(n) AS c").to_list() == [{"c": 0}]
+
+    good = kglite.KnowledgeGraph()
+    good.cypher("CREATE (b:Boat:SailingVessel {id: 1, sail_area: 45.0}), (p:Polar {id: 10}), (b)-[:HAS_POLAR]->(p)")
+    target.extend(good)
+    assert target.cypher("MATCH (:Boat:SailingVessel)-[:HAS_POLAR]->(:Polar) RETURN count(*) AS c").to_list() == [
+        {"c": 1}
+    ]
+
+    # 2. Bulk node updates (`add_nodes` update/replace and `select().update()`) enforce any_label rules.
+    with pytest.raises(kglite.OntologyViolationError):
+        target.add_nodes(
+            pd.DataFrame({"id": [1], "sail_area": ["invalid"]}),
+            "Boat",
+            "id",
+            conflict_handling="update",
+        )
+    with pytest.raises(kglite.OntologyViolationError):
+        target.add_nodes(
+            pd.DataFrame({"id": [1], "hull": ["wood"]}),
+            "Boat",
+            "id",
+            conflict_handling="replace",
+        )
+    with pytest.raises(kglite.OntologyViolationError):
+        target.select("Boat").update({"sail_area": "invalid"})
+
+    # 3. Deferred transaction with only must-exist rules still enforces on commit after add_label / add_nodes(labels=).
+    g_tx = kglite.KnowledgeGraph()
+    g_tx.define_ontology(
+        {
+            "version": 1,
+            "classes": {
+                "Boat": {},
+                "Polar": {},
+                "SailingVessel": {"applies_to": "any_label"},
+            },
+            "relationships": {
+                "HAS_POLAR": {
+                    "domain": "SailingVessel",
+                    "range": "Polar",
+                    "required": True,
+                    "enforcement": {"required": "error"},
+                }
+            },
+        }
+    )
+    g_tx.cypher("CREATE (:Boat {id: 1}), (:Boat {id: 2})")
+    with pytest.raises(kglite.OntologyViolationError):
+        with g_tx.begin() as tx:
+            tx.cypher("MATCH (b:Boat {id: 1}) SET b:SailingVessel")
+    with pytest.raises(kglite.OntologyViolationError):
+        g_tx.add_label("Boat", [1], "SailingVessel")
+    with pytest.raises(kglite.OntologyViolationError):
+        g_tx.add_nodes(
+            pd.DataFrame({"id": [2]}),
+            "Boat",
+            "id",
+            conflict_handling="update",
+            labels=["SailingVessel"],
+        )
+
+    # 4. lock_schema() permits properties declared on secondary any_label classes and alternation branches.
+    g_lock = kglite.KnowledgeGraph()
+    g_lock.cypher("CREATE (:Boat {id: 1, name: 'Dinghy'}), (:Polar {id: 10, code: 'P1'})")
+    g_lock.define_ontology(
+        {
+            "version": 1,
+            "classes": {
+                "Boat": {},
+                "Polar": {"required_properties": ["wind_grid"]},
+                "SailingVessel": {
+                    "applies_to": "any_label",
+                    "required_properties": ["sail_area"],
+                },
+            },
+        }
+    )
+    g_lock.lock_schema()
+    g_lock.cypher("CREATE (:Boat:SailingVessel {id: 2, name: 'Sloop', sail_area: 50.0})")
+    assert g_lock.cypher("MATCH (b:Boat:SailingVessel {sail_area: 50.0}) RETURN b.name AS n").to_list() == [
+        {"n": "Sloop"}
+    ]
+    g_lock.cypher("MATCH (b:Boat:SailingVessel {id: 2}) SET b.sail_area = 55.0")
+    assert g_lock.cypher("MATCH (n:Boat|Polar {wind_grid: 'std'}) RETURN count(n) AS c").to_list() == [{"c": 0}]

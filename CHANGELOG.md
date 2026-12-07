@@ -9,6 +9,13 @@ before upgrading.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`extend()` rolls back atomically on `applies_to: "any_label"` refusals and accepts valid node-plus-edge merges.** Refused secondary-label rules no longer leave inserted nodes or labels committed in the target graph, and merging a source graph that adds both a secondary-labelled node and its `domain`- or `required`-constrained edges now evaluates edges after labels land.
+- **Bulk node updates enforce `applies_to: "any_label"` property rules.** `add_nodes(..., conflict_handling="update" | "replace")`, `select(...).update(...)`, `store_as=`, and `add_properties(...)` now check `required_properties`, `property_types`, and `property_values` declared on secondary `any_label` classes.
+- **Deferred transactions enforce `required` and `cardinality.min` edges on newly labelled `any_label` nodes.** Adding an `any_label` secondary label inside a transaction now records the node for commit-time must-exist checks even when no immediate node or edge write gate is active.
+- **`lock_schema()` accepts properties declared on secondary `any_label` classes and label alternation branches.** `CREATE`, `MATCH {...}`, and `SET` on a locked schema now recognize properties declared on `applies_to: "any_label"` secondary labels, and `MATCH (n:A|B {prop: ...})` no longer errors when `prop` is declared on a non-first alternation branch.
+
 ## [0.21.10] - 2026-12-07
 
 ### Added

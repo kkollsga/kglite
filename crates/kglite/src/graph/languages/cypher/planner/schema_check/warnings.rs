@@ -169,6 +169,11 @@ pub(crate) struct AbsentProperty {
     label: String,
     /// Pre-rendered `" Did you mean 'x'?"` (empty when nothing is close).
     hint: String,
+    /// True when any label in the pattern or binding declares `property`
+    /// (via `define_schema`, temporal bounds, or ontology including
+    /// `any_label` secondary labels). Warns on open schemas because no node
+    /// carries the property yet, but `strict_read_error` never promotes it.
+    declared: bool,
 }
 
 impl AbsentProperty {
@@ -256,6 +261,12 @@ fn absent_property_findings<'q>(
                         property: prop_name.clone(),
                         label: node_type.clone(),
                         hint,
+                        declared: super::property_is_declared(node_type, prop_name, graph)
+                            || super::secondary_label_declares_property(
+                                &np.extra_labels,
+                                prop_name,
+                                graph,
+                            ),
                     });
                 }
             } else {
@@ -294,6 +305,9 @@ fn absent_property_findings<'q>(
                         property: prop_name.clone(),
                         label: primary.to_string(),
                         hint,
+                        declared: branches
+                            .iter()
+                            .any(|t| super::property_is_declared(t, prop_name, graph)),
                     });
                 }
             }
@@ -615,6 +629,7 @@ impl<'q> AbsentPropertyScan<'_, 'q> {
             property: property.to_string(),
             label: label.to_string(),
             hint: did_you_mean(property, &candidates),
+            declared: super::property_is_declared(label, property, self.graph),
         });
     }
 
@@ -1182,9 +1197,7 @@ pub(crate) fn strict_read_error(
     findings: &[AbsentProperty],
     graph: &DirGraph,
 ) -> Option<SchemaError> {
-    let found = findings
-        .iter()
-        .find(|f| !super::property_is_declared(&f.label, &f.property, graph))?;
+    let found = findings.iter().find(|f| !f.declared)?;
     let mut valid: Vec<&str> = graph
         .node_type_metadata
         .get(&found.label)
@@ -1705,6 +1718,41 @@ mod tests {
         let q2 = parse_cypher("MATCH (p:Person) RETURN p.nicknmae").unwrap();
         let found2 = collect_query_warnings(&q2, &g, &HashMap::new()).absent_property;
         assert!(strict_read_error(&found2, &g).is_some());
+    }
+
+    #[test]
+    fn strict_read_error_accepts_alternation_branch_and_any_label_secondary_declarations() {
+        let mut g = graph_with_schema();
+        let store = crate::graph::ontology::ontology_from_json(
+            r#"{"classes": {
+                  "Person": {},
+                  "Paper": {"required_properties": ["doi"]},
+                  "SailingVessel": {"applies_to": "any_label",
+                                    "required_properties": ["sail_area"]}
+                }}"#,
+        )
+        .unwrap();
+        g.define_ontology(store).unwrap();
+
+        // Property declared only on the second branch of `:Person|Paper`:
+        // warns on open schema (absent from metadata) but never promotes under lock_schema.
+        let q_alt = parse_cypher("MATCH (n:Person|Paper {doi: '10.1'}) RETURN n").unwrap();
+        let found_alt = collect_query_warnings(&q_alt, &g, &HashMap::new()).absent_property;
+        assert_eq!(found_alt.len(), 1);
+        assert!(strict_read_error(&found_alt, &g).is_none());
+
+        // Property declared only on an `any_label` secondary label:
+        // never promoted under lock_schema.
+        let q_sec =
+            parse_cypher("MATCH (n:Person:SailingVessel {sail_area: 50}) RETURN n").unwrap();
+        let found_sec = collect_query_warnings(&q_sec, &g, &HashMap::new()).absent_property;
+        assert_eq!(found_sec.len(), 1);
+        assert!(strict_read_error(&found_sec, &g).is_none());
+
+        // Genuine typo on either shape is still promoted.
+        let q_bad = parse_cypher("MATCH (n:Person|Paper {typo: 1}) RETURN n").unwrap();
+        let found_bad = collect_query_warnings(&q_bad, &g, &HashMap::new()).absent_property;
+        assert!(strict_read_error(&found_bad, &g).is_some());
     }
 
     // ── D2p §3b: reversed relationship-direction warnings ──────────────────

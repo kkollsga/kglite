@@ -561,6 +561,12 @@ impl OntologyStore {
             .is_some_and(|decl| decl.applies_to == LabelScope::AnyLabel)
     }
 
+    /// Whether `class` opts into `LabelScope::AnyLabel` and declares `property`
+    /// (directly or via a declared ancestor).
+    pub(crate) fn any_label_class_declares_property(&self, class: &str, property: &str) -> bool {
+        self.class_applies_to_any_label(class) && self.class_declares_property(class, property)
+    }
+
     /// Structural validation: the forest invariant, dangling `is_a`
     /// targets, and the class cap. Graph-aware checks (abstract vs live
     /// primary types) live in `DirGraph::define_ontology`, which has the

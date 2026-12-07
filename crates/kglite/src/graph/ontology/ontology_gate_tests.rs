@@ -541,3 +541,192 @@ fn a_minted_title_does_not_satisfy_a_required_name() {
         assert_eq!(people(&mut graph), 1);
     });
 }
+
+#[test]
+fn extend_any_label_rolls_back_atomically_and_allows_valid_edge_merge() {
+    use crate::graph::mutation::checked::extend_graph as checked_extend;
+    use crate::graph::mutation::extend::extend_graph;
+
+    // (1) Non-atomic refusal regression: violating `any_label` node rule must
+    // leave target completely untouched (no added nodes, no added labels).
+    let mut target = DirGraph::new();
+    declare(
+        &mut target,
+        r#"{"enforcement": "error",
+            "classes": {
+              "Boat": {},
+              "SailingVessel": {"applies_to": "any_label",
+                                "required_properties": ["sail_area"]}
+            }}"#,
+    );
+    let mut bad_source = DirGraph::new();
+    run(&mut bad_source, "CREATE (:Boat:SailingVessel {id: 1})").unwrap();
+    let msg = extend_graph(&mut target, &bad_source, None).unwrap_err();
+    assert_loader_violation(&mut target, &msg, "required_property", Some("sail_area"));
+    assert_eq!(
+        count(&mut target, "MATCH (b:Boat) RETURN count(b)"),
+        0,
+        "refused extend must not leave nodes committed"
+    );
+    assert_eq!(
+        count(&mut target, "MATCH (b:SailingVessel) RETURN count(b)"),
+        0,
+        "refused extend must not leave secondary labels committed"
+    );
+
+    // (2) Valid merge regression: source carrying both `:Boat:SailingVessel`
+    // and its required `:HAS_POLAR` edge must pass `domain` and `required`.
+    let mut target2 = DirGraph::new();
+    declare(
+        &mut target2,
+        r#"{"enforcement": "error",
+            "classes": {
+              "Boat": {},
+              "Polar": {},
+              "SailingVessel": {"applies_to": "any_label"}
+            },
+            "relationships": {
+              "HAS_POLAR": {"domain": "SailingVessel", "range": "Polar", "required": true}
+            }}"#,
+    );
+    let mut good_source = DirGraph::new();
+    run(
+        &mut good_source,
+        "CREATE (b:Boat:SailingVessel {id: 1}), (p:Polar {id: 10}), (b)-[:HAS_POLAR]->(p)",
+    )
+    .unwrap();
+    checked_extend(&mut target2, &good_source, None).expect("valid any_label merge must succeed");
+    assert_eq!(
+        count(
+            &mut target2,
+            "MATCH (:Boat:SailingVessel)-[:HAS_POLAR]->(:Polar) RETURN count(*)"
+        ),
+        1
+    );
+
+    // (3) Missing required edge on an `any_label` node in source is refused atomically.
+    let mut missing_edge = DirGraph::new();
+    run(&mut missing_edge, "CREATE (:Boat:SailingVessel {id: 2})").unwrap();
+    let msg = checked_extend(&mut target2, &missing_edge, None).unwrap_err();
+    let err = target2
+        .take_constraint_error(&msg)
+        .expect("refusal must park typed OntologyViolation");
+    assert!(
+        matches!(
+            err,
+            KgError::OntologyViolation {
+                rule: "required_relationship",
+                ..
+            }
+        ),
+        "unexpected error: {err:?}"
+    );
+    assert_eq!(
+        count(&mut target2, "MATCH (b:Boat {id: 2}) RETURN count(b)"),
+        0
+    );
+}
+
+#[test]
+fn bulk_updates_enforce_any_label_rules() {
+    let mut graph = DirGraph::new();
+    declare(
+        &mut graph,
+        r#"{"enforcement": "error",
+            "classes": {
+              "Boat": {},
+              "SailingVessel": {"applies_to": "any_label",
+                                "required_properties": ["sail_area"],
+                                "property_types": {"sail_area": "float"}}
+            }}"#,
+    );
+    run(
+        &mut graph,
+        "CREATE (:Boat:SailingVessel {id: 1, sail_area: 42.5})",
+    )
+    .unwrap();
+
+    // `add_nodes` update with wrong type must be refused.
+    let bad_type = DataFrame::from_cypher_rows(
+        vec!["id".to_string(), "sail_area".to_string()],
+        vec![vec![Value::Int64(1), Value::String("big".to_string())]],
+    )
+    .unwrap();
+    let msg = crate::graph::mutation::maintain::add_nodes(
+        &mut graph,
+        bad_type,
+        "Boat".to_string(),
+        "id".to_string(),
+        None,
+        Some("update".to_string()),
+    )
+    .unwrap_err();
+    assert_loader_violation(&mut graph, &msg, "property_type", Some("sail_area"));
+
+    // `add_nodes` replace omitting required `sail_area` must be refused.
+    let missing_prop = DataFrame::from_cypher_rows(
+        vec!["id".to_string(), "hull".to_string()],
+        vec![vec![Value::Int64(1), Value::String("carbon".to_string())]],
+    )
+    .unwrap();
+    let msg = crate::graph::mutation::maintain::add_nodes(
+        &mut graph,
+        missing_prop,
+        "Boat".to_string(),
+        "id".to_string(),
+        None,
+        Some("replace".to_string()),
+    )
+    .unwrap_err();
+    assert_loader_violation(&mut graph, &msg, "required_property", Some("sail_area"));
+
+    // `update_node_property_set` (`select().update()`) must also enforce `any_label`.
+    let boat_idx = graph.lookup_by_id("Boat", &Value::Int64(1)).unwrap();
+    let msg = crate::graph::mutation::property_updates::update_node_property_set(
+        &mut graph,
+        &[boat_idx],
+        &[("sail_area".to_string(), Value::String("bad".to_string()))],
+    )
+    .unwrap_err();
+    assert_loader_violation(&mut graph, &msg, "property_type", Some("sail_area"));
+}
+
+#[test]
+fn deferred_tx_label_mutation_records_must_exist() {
+    let mut graph = DirGraph::new();
+    declare(
+        &mut graph,
+        r#"{"enforcement": "error",
+            "classes": {
+              "Boat": {},
+              "Polar": {},
+              "SailingVessel": {"applies_to": "any_label"}
+            },
+            "relationships": {
+              "HAS_POLAR": {"domain": "SailingVessel", "range": "Polar", "required": true,
+                            "enforcement": {"domain": "advisory", "range": "advisory",
+                                            "required": "error"}}
+            }}"#,
+    );
+    // Only `ontology_tx_gate` is active (no node or rel write gate).
+    assert!(!graph.ontology_node_gate && !graph.ontology_rel_gate && graph.ontology_tx_gate);
+    run(&mut graph, "CREATE (:Boat {id: 1})").unwrap();
+    let boat_idx = graph.lookup_by_id("Boat", &Value::Int64(1)).unwrap();
+
+    // Simulate a transaction working copy where must-exist judging is deferred.
+    let mut tx = graph.fork_transaction();
+    tx.ontology_tx_deferred = true;
+    let key = tx.interner.get_or_intern("SailingVessel");
+    tx.checked_label_mutation(&[boat_idx], true, |g| {
+        g.add_node_label(boat_idx, key);
+        Ok(())
+    })
+    .expect("deferred tx defers required check until commit");
+    let err = tx
+        .judge_transaction_end()
+        .expect_err("commit must refuse missing required edge on newly-labelled node");
+    assert!(
+        err.to_string().contains("required_relationship"),
+        "unexpected error: {err}"
+    );
+}

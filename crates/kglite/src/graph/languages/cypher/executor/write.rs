@@ -1314,6 +1314,11 @@ fn create_node(
             graph.schema_definition.as_ref(),
             &|property| {
                 graph.ontology.class_declares_property(&label, property)
+                    || node_pat.extra_labels.iter().any(|l| {
+                        graph
+                            .ontology
+                            .any_label_class_declares_property(l, property)
+                    })
                     || std::iter::once(&label)
                         .chain(&node_pat.extra_labels)
                         .any(|l| graph.temporal.names_node_bound(l, property))

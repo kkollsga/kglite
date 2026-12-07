@@ -1122,7 +1122,9 @@ fn validate_create_pattern(pattern: &CreatePattern, graph: &DirGraph) -> Result<
                     // The guard reads the primary type, but a validity
                     // declaration on a secondary label (`CREATE (:Doc:Ver
                     // {vt: …})`) names a bound of the node being created.
-                    if names_secondary_bound(&np.extra_labels, prop_name, graph) {
+                    if names_secondary_bound(&np.extra_labels, prop_name, graph)
+                        || secondary_label_declares_property(&np.extra_labels, prop_name, graph)
+                    {
                         continue;
                     }
                     validate_property(node_type, prop_name, graph)
@@ -1140,6 +1142,21 @@ fn names_secondary_bound(extra_labels: &[String], property: &str, graph: &DirGra
     extra_labels
         .iter()
         .any(|label| graph.temporal.names_node_bound(label, property))
+}
+
+/// Whether an `applies_to: "any_label"` ontology class named among a pattern's
+/// secondary labels declares `property` (directly or through a declared
+/// ancestor).
+fn secondary_label_declares_property(
+    extra_labels: &[String],
+    property: &str,
+    graph: &DirGraph,
+) -> bool {
+    extra_labels.iter().any(|label| {
+        graph
+            .ontology
+            .any_label_class_declares_property(label, property)
+    })
 }
 
 /// Append the null observation to a typo refusal whose value is a literal null.
@@ -1199,7 +1216,13 @@ fn validate_pattern(pattern: &Pattern, graph: &DirGraph) -> Result<(), SchemaErr
                             // As in `validate_create_pattern`: a validity
                             // bound declared on a secondary label the
                             // pattern names is known.
-                            if names_secondary_bound(&np.extra_labels, prop_name, graph) {
+                            if names_secondary_bound(&np.extra_labels, prop_name, graph)
+                                || secondary_label_declares_property(
+                                    &np.extra_labels,
+                                    prop_name,
+                                    graph,
+                                )
+                            {
                                 continue;
                             }
                             validate_property(node_type, prop_name, graph)?;

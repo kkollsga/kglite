@@ -1448,6 +1448,8 @@ impl KnowledgeGraph {
                                 return Err(err);
                             }
                         }
+                    } else {
+                        let _ = graph.checked_label_mutation(&indices, true, |_| Ok(()));
                     }
                 }
                 if !label_ont_warnings.is_empty() {

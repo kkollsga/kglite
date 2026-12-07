@@ -62,6 +62,40 @@ struct PropertyRule {
     properties: Vec<String>,
 }
 
+/// Per-pass cache of compiled property rules for secondary `any_label` classes.
+#[derive(Default)]
+pub(crate) struct SecondaryRulesCache(HashMap<String, Vec<PropertyRule>>);
+
+/// Judge every `LabelScope::AnyLabel` secondary class (and its declared
+/// ancestors) carried by `node` against values supplied by `read`. Stops at
+/// the first `error`-level failure.
+pub(crate) fn judge_secondary_values(
+    graph: &DirGraph,
+    primary_type: &str,
+    node: NodeIndex,
+    read: impl Fn(&str) -> Option<Value>,
+    cache: &mut SecondaryRulesCache,
+    tally: &mut Tally,
+) {
+    for extra_class in secondary_any_label_classes(graph, primary_type, node) {
+        let class_rules = cache
+            .0
+            .entry(extra_class.clone())
+            .or_insert_with(|| TypeRules::single_class_rules(&graph.ontology, &extra_class));
+        for rule in class_rules.iter() {
+            for property in &rule.properties {
+                let value = read(property);
+                if property_fails(&rule.decl, rule.check, property, value.as_ref()) {
+                    tally.flag(rule.severity, rule.violation(primary_type, property));
+                    if tally.is_refused() {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Every enforced node rule that binds nodes of one primary type. Built once
 /// per type per statement/frame, so the per-node cost is the predicate alone.
 pub(crate) struct TypeRules {
@@ -426,7 +460,7 @@ impl DirGraph {
             let check_secondary =
                 graph.has_secondary_labels && graph.ontology.has_any_label_classes();
             let mut by_type: HashMap<InternedKey, Option<TypeRules>> = HashMap::new();
-            let mut by_secondary: HashMap<String, Vec<PropertyRule>> = HashMap::new();
+            let mut by_secondary = SecondaryRulesCache::default();
             for idx in touched {
                 let Some(view) = graph.graph.node_view(idx) else {
                     continue;
@@ -452,34 +486,14 @@ impl DirGraph {
                     }
                 }
                 if check_secondary && !provisional {
-                    for extra_class in secondary_any_label_classes(graph, primary_type, idx) {
-                        let class_rules =
-                            by_secondary.entry(extra_class.clone()).or_insert_with(|| {
-                                TypeRules::single_class_rules(&graph.ontology, &extra_class)
-                            });
-                        for rule in class_rules.iter() {
-                            for property in &rule.properties {
-                                let value =
-                                    stored_property_value(graph, &view, primary_type, property);
-                                if property_fails(&rule.decl, rule.check, property, value.as_ref())
-                                {
-                                    tally.flag(
-                                        rule.severity,
-                                        rule.violation(primary_type, property),
-                                    );
-                                    if tally.is_refused() {
-                                        break;
-                                    }
-                                }
-                            }
-                            if tally.is_refused() {
-                                break;
-                            }
-                        }
-                        if tally.is_refused() {
-                            break;
-                        }
-                    }
+                    judge_secondary_values(
+                        graph,
+                        primary_type,
+                        idx,
+                        |property| stored_property_value(graph, &view, primary_type, property),
+                        &mut by_secondary,
+                        tally,
+                    );
                     if tally.is_refused() {
                         break;
                     }
@@ -515,12 +529,19 @@ impl DirGraph {
         added: bool,
         mutate: impl FnOnce(&mut DirGraph) -> Result<T, String>,
     ) -> Result<(T, Vec<String>), String> {
-        let active = self.ontology.has_any_label_classes()
-            && (self.ontology_node_gate
-                || self.ontology_rel_gate
-                || self.ontology_tx_judges_here());
-        if !active {
+        if !self.ontology.has_any_label_classes() {
             return mutate(self).map(|value| (value, Vec::new()));
+        }
+        let needs_immediate =
+            self.ontology_node_gate || self.ontology_rel_gate || self.ontology_tx_judges_here();
+        if !needs_immediate {
+            let value = mutate(self)?;
+            if added && self.ontology_tx_gate {
+                for &idx in indices {
+                    self.note_tx_node_created(idx);
+                }
+            }
+            return Ok((value, Vec::new()));
         }
         let snapshot = self.fork_transaction();
         let verdict = mutate(self).and_then(|value| {
