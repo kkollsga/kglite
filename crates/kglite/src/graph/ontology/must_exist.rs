@@ -43,7 +43,9 @@ use petgraph::graph::{EdgeIndex, NodeIndex};
 use petgraph::Direction;
 
 use super::node_gate::{is_provisional_stub, Tally};
-use super::predicates::{endpoint_accepted, endpoint_accepted_any, has_secondary_label};
+use super::predicates::{
+    endpoint_accepted, endpoint_accepted_node, has_secondary_label, secondary_nodes_for_endpoints,
+};
 use super::violation::{OntologyRule, OntologyViolation};
 use super::{EndpointSpec, Enforcement, OntologyStore, RelationshipDecl};
 use crate::graph::constraints::EntityKind;
@@ -251,7 +253,7 @@ impl Judge<'_> {
         ) else {
             return;
         };
-        if !endpoint_accepted_any(&self.graph.ontology, domain.as_slice(), &source_type) {
+        if !endpoint_accepted_node(self.graph, domain.as_slice(), &source_type, node) {
             return;
         }
         if self
@@ -639,6 +641,7 @@ pub(crate) fn stored_violations(
                     created.extend(nodes.iter());
                 }
             }
+            created.extend(secondary_nodes_for_endpoints(graph, domain.as_slice()));
         }
     }
     let pair_rules = |key: &InternedKey| {

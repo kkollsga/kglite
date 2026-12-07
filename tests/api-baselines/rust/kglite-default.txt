@@ -4682,6 +4682,27 @@ impl core::hash::Hash for kglite::error::KgErrorCode
 pub fn kglite::error::KgErrorCode::hash<__H: core::hash::Hasher>(&self, &mut __H)
 impl core::marker::Copy for kglite::error::KgErrorCode
 impl core::marker::StructuralPartialEq for kglite::error::KgErrorCode
+pub enum kglite::api::LabelScope
+pub kglite::api::LabelScope::AnyLabel
+pub kglite::api::LabelScope::PrimaryOnly
+impl kglite::api::LabelScope
+pub fn kglite::api::LabelScope::as_str(self) -> &'static str
+pub fn kglite::api::LabelScope::is_default(&self) -> bool
+impl core::clone::Clone for kglite::api::LabelScope
+pub fn kglite::api::LabelScope::clone(&self) -> kglite::api::LabelScope
+impl core::cmp::Eq for kglite::api::LabelScope
+impl core::cmp::PartialEq for kglite::api::LabelScope
+pub fn kglite::api::LabelScope::eq(&self, &kglite::api::LabelScope) -> bool
+impl core::default::Default for kglite::api::LabelScope
+pub fn kglite::api::LabelScope::default() -> kglite::api::LabelScope
+impl core::fmt::Debug for kglite::api::LabelScope
+pub fn kglite::api::LabelScope::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for kglite::api::LabelScope
+impl core::marker::StructuralPartialEq for kglite::api::LabelScope
+impl serde_core::ser::Serialize for kglite::api::LabelScope
+pub fn kglite::api::LabelScope::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for kglite::api::LabelScope
+pub fn kglite::api::LabelScope::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
 pub enum kglite::api::ManagedLabelState
 pub kglite::api::ManagedLabelState::Closed
 pub kglite::api::ManagedLabelState::Open
@@ -4958,6 +4979,7 @@ pub fn kglite::api::CardinalityDecl::serialize<__S>(&self, __S) -> core::result:
 impl<'de> serde_core::de::Deserialize<'de> for kglite::api::CardinalityDecl
 pub fn kglite::api::CardinalityDecl::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
 pub struct kglite::api::ClassDecl
+pub kglite::api::ClassDecl::applies_to: kglite::api::LabelScope
 pub kglite::api::ClassDecl::by: core::option::Option<alloc::string::String>
 pub kglite::api::ClassDecl::description: core::option::Option<alloc::string::String>
 pub kglite::api::ClassDecl::enforcement: kglite::api::Enforcement
@@ -5194,6 +5216,9 @@ impl kglite::api::DirGraph
 pub fn kglite::api::DirGraph::check_write_budget(&self) -> core::result::Result<(), kglite::error::KgError>
 pub fn kglite::api::DirGraph::settle_write_budget(&self, bool) -> core::result::Result<(), kglite::error::KgError>
 pub fn kglite::api::DirGraph::take_write_budget_warning(&self) -> core::option::Option<alloc::string::String>
+impl kglite::api::DirGraph
+pub fn kglite::api::DirGraph::checked_label_mutation<T>(&mut self, &[petgraph::graph_impl::NodeIndex], bool, impl core::ops::function::FnOnce(&mut kglite::api::DirGraph) -> core::result::Result<T, alloc::string::String>) -> core::result::Result<(T, alloc::vec::Vec<alloc::string::String>), alloc::string::String>
+pub fn kglite::api::DirGraph::snapshot_for_any_label_gate(&self) -> core::option::Option<Self>
 impl kglite::api::DirGraph
 pub fn kglite::api::DirGraph::compact_disk(&mut self) -> core::result::Result<usize, alloc::string::String>
 pub fn kglite::api::DirGraph::enable_disk_mode(&mut self) -> core::result::Result<(), alloc::string::String>
@@ -5673,6 +5698,8 @@ pub kglite::api::OntologyStore::relationships: alloc::collections::btree::map::B
 pub kglite::api::OntologyStore::version: u32
 impl kglite::api::OntologyStore
 pub fn kglite::api::OntologyStore::ancestors(&self, &str) -> alloc::vec::Vec<alloc::string::String>
+pub fn kglite::api::OntologyStore::class_applies_to_any_label(&self, &str) -> bool
+pub fn kglite::api::OntologyStore::has_any_label_classes(&self) -> bool
 pub fn kglite::api::OntologyStore::is_empty(&self) -> bool
 pub fn kglite::api::OntologyStore::validate(&self) -> core::result::Result<(), alloc::string::String>
 impl core::clone::Clone for kglite::api::OntologyStore

@@ -117,7 +117,7 @@ pub mod api {
     };
     pub use crate::graph::ontology::{
         ontology_from_json, ontology_from_value, ontology_to_json, CardinalityDecl, ClassDecl,
-        DistinctDecl, EndpointSpec, Enforcement, ManagedLabelState, OntologyStore,
+        DistinctDecl, EndpointSpec, Enforcement, LabelScope, ManagedLabelState, OntologyStore,
         RelationshipDecl, SourceContract, ValueContract, MAX_ONTOLOGY_CLASSES,
     };
     /// Node-type names the engine owns. Core hides them from every

@@ -25,7 +25,7 @@ use std::collections::BTreeSet;
 
 use crate::datatypes::values::Value;
 use crate::graph::mutation::validation::value_matches_type;
-use crate::graph::ontology::{ClassDecl, OntologyStore, RelationshipDecl};
+use crate::graph::ontology::{ClassDecl, LabelScope, OntologyStore, RelationshipDecl};
 use crate::graph::schema::{soft_alias_fallback, DirGraph, InternedKey, SoftAliasFallback};
 use crate::graph::storage::NodeView;
 use petgraph::graph::NodeIndex;
@@ -79,6 +79,84 @@ pub fn endpoint_accepted_any(store: &OntologyStore, declared: &[String], actual:
     declared
         .iter()
         .any(|class| endpoint_accepted(store, class, actual))
+}
+
+/// Whether `node` (of primary type `primary_type`) satisfies any class in
+/// `declared`, including secondary labels for classes opted into
+/// `LabelScope::AnyLabel`.
+pub fn endpoint_accepted_node(
+    graph: &DirGraph,
+    declared: &[String],
+    primary_type: &str,
+    node: NodeIndex,
+) -> bool {
+    if endpoint_accepted_any(&graph.ontology, declared, primary_type) {
+        return true;
+    }
+    if !graph.has_secondary_labels || !graph.ontology.has_any_label_classes() {
+        return false;
+    }
+    accepted_types_all(&graph.ontology, declared)
+        .iter()
+        .any(|class| {
+            graph.ontology.class_applies_to_any_label(class)
+                && has_secondary_label(graph, node, class)
+        })
+}
+
+/// Extra ontology classes (plus their declared ancestors) that bind `node`
+/// through `LabelScope::AnyLabel` secondary labels, excluding `primary_type`
+/// and its ancestors so materialized supertypes are never judged twice.
+pub fn secondary_any_label_classes(
+    graph: &DirGraph,
+    primary_type: &str,
+    node: NodeIndex,
+) -> Vec<String> {
+    if !graph.has_secondary_labels || !graph.ontology.has_any_label_classes() {
+        return Vec::new();
+    }
+    let store = &graph.ontology;
+    let mut covered: BTreeSet<String> = store.ancestors(primary_type).into_iter().collect();
+    covered.insert(primary_type.to_string());
+    let mut extra = Vec::new();
+    for (class, decl) in &store.classes {
+        if decl.applies_to != LabelScope::AnyLabel || !has_secondary_label(graph, node, class) {
+            continue;
+        }
+        if covered.insert(class.clone()) {
+            extra.push(class.clone());
+        }
+        for ancestor in store.ancestors(class) {
+            if covered.insert(ancestor.clone()) {
+                extra.push(ancestor);
+            }
+        }
+    }
+    extra
+}
+
+/// Deduplicated nodes carrying any `LabelScope::AnyLabel` class in
+/// `accepted_types_all(store, classes)` as a secondary label.
+pub fn secondary_nodes_for_endpoints(graph: &DirGraph, classes: &[String]) -> Vec<NodeIndex> {
+    if !graph.has_secondary_labels || !graph.ontology.has_any_label_classes() {
+        return Vec::new();
+    }
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for accepted in accepted_types_all(&graph.ontology, classes) {
+        if !graph.ontology.class_applies_to_any_label(&accepted) {
+            continue;
+        }
+        let key = InternedKey::from_str(&accepted);
+        if let Some(bucket) = graph.secondary_label_index.get(&key) {
+            for &idx in bucket {
+                if seen.insert(idx) {
+                    out.push(idx);
+                }
+            }
+        }
+    }
+    out
 }
 
 /// The closed-label rule for one node. `true` when the store does not close
@@ -354,6 +432,32 @@ pub fn domain_violated(store: &OntologyStore, decl: &RelationshipDecl, source_ty
     decl.domain
         .as_ref()
         .is_some_and(|d| !endpoint_accepted_any(store, d.as_slice(), source_type))
+}
+
+/// `true` when the declaration names a domain and `node` (primary type +
+/// opted-in `any_label` secondary labels) is outside it.
+pub fn domain_violated_node(
+    graph: &DirGraph,
+    decl: &RelationshipDecl,
+    primary_type: &str,
+    node: NodeIndex,
+) -> bool {
+    decl.domain
+        .as_ref()
+        .is_some_and(|d| !endpoint_accepted_node(graph, d.as_slice(), primary_type, node))
+}
+
+/// `true` when the declaration names a range and `node` (primary type +
+/// opted-in `any_label` secondary labels) is outside it.
+pub fn range_violated_node(
+    graph: &DirGraph,
+    decl: &RelationshipDecl,
+    primary_type: &str,
+    node: NodeIndex,
+) -> bool {
+    decl.range
+        .as_ref()
+        .is_some_and(|r| !endpoint_accepted_node(graph, r.as_slice(), primary_type, node))
 }
 
 /// `true` when the declaration names a range and `target_type` is outside it.

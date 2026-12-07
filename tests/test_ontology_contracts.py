@@ -662,3 +662,85 @@ def test_multi_class_domain_required_and_cardinality_dedup():
     # (no DirectionMismatch) and count total == 2 (not 3).
     assert line(g, "HAS_POLAR.required") == (1, 0, 2)
     assert line(g, "HAS_POLAR.cardinality") == (0, 0, 2)
+
+
+def test_applies_to_any_label_rules_and_lifecycle(tmp_path):
+    """Regression #251: opt-in applies_to='any_label' enforces rules on secondary labels."""
+    g = kglite.KnowledgeGraph()
+    g.define_ontology(
+        {
+            "version": 1,
+            "enforcement": "error",
+            "classes": {
+                "Animal": {"required_properties": ["name"], "applies_to": "any_label"},
+                "Dog": {},
+                "Park": {},
+            },
+            "relationships": {
+                "VISITS": {"domain": "Animal", "range": "Park"},
+            },
+        }
+    )
+
+    # Secondary label triggers Animal's required_properties.
+    with pytest.raises(kglite.OntologyViolationError):
+        g.cypher("CREATE (:Dog:Animal)")
+    g.cypher("CREATE (:Dog:Animal {id: 1, name: 'Rex'})")
+
+    # Secondary label satisfies relationship domain.
+    g.cypher("CREATE (:Park {id: 10})")
+    g.cypher("MATCH (d:Dog {id: 1}), (p:Park {id: 10}) CREATE (d)-[:VISITS]->(p)")
+
+    # REMOVE n:Animal re-checks incident edges and refuses invalidating VISITS.
+    with pytest.raises(kglite.OntologyViolationError) as info:
+        g.cypher("MATCH (d:Dog {id: 1}) REMOVE d:Animal")
+    assert info.value.rule == "domain"
+    # Label was rolled back on refusal.
+    assert g.cypher("MATCH (d:Dog:Animal {id: 1}) RETURN count(d) AS c").to_list() == [{"c": 1}]
+
+    # SET n:Animal enforces required_properties and rolls back on failure.
+    g.cypher("CREATE (:Dog {id: 2})")
+    with pytest.raises(kglite.OntologyViolationError) as info:
+        g.cypher("MATCH (d:Dog {id: 2}) SET d:Animal")
+    assert info.value.rule == "required_property"
+    assert g.cypher("MATCH (d:Dog:Animal {id: 2}) RETURN count(d) AS c").to_list() == [{"c": 0}]
+
+    # Python add_nodes(labels=...) and add_label/remove_label enforce atomically.
+    with pytest.raises(kglite.OntologyViolationError):
+        g.add_nodes(pd.DataFrame({"id": [3]}), "Dog", "id", labels=["Animal"])
+    assert g.cypher("MATCH (d:Dog {id: 3}) RETURN count(d) AS c").to_list() == [{"c": 0}]
+
+    with pytest.raises(kglite.OntologyViolationError):
+        g.add_label("Dog", [2], "Animal")
+    assert g.cypher("MATCH (d:Dog:Animal {id: 2}) RETURN count(d) AS c").to_list() == [{"c": 0}]
+
+    with pytest.raises(kglite.OntologyViolationError):
+        g.remove_label("Dog", [1], "Animal")
+    assert g.cypher("MATCH (d:Dog:Animal {id: 1}) RETURN count(d) AS c").to_list() == [{"c": 1}]
+
+    # Audit counts the secondary-labelled node and round-trips through .kgl.
+    assert line(g, "Animal.required_properties") == (0, 0, 1)
+    assert line(g, "VISITS.domain") == (0, 0, 1)
+    assert 'applies_to="any_label"' in g.describe()
+    path = str(tmp_path / "any_label.kgl")
+    g.save(path)
+    loaded = kglite.load(path)
+    assert loaded.ontology() == g.ontology()
+
+
+def test_default_primary_only_and_closed_labels_unchanged():
+    """Without applies_to='any_label', secondary labels stay unenforced; closed_labels stays primary-only."""
+    g = kglite.KnowledgeGraph()
+    g.define_ontology(
+        {
+            "version": 1,
+            "closed_labels": True,
+            "enforcement": "error",
+            "classes": {"Animal": {"required_properties": ["name"]}, "Dog": {}},
+            "relationships": {},
+        }
+    )
+    # Default primary_only: (:Dog:Animal) does not invoke Animal's rule, and
+    # undeclared tag labels (:Tag) are still accepted under closed_labels.
+    g.cypher("CREATE (:Dog:Animal:Tag)")
+    assert g.cypher("MATCH (d:Dog:Animal:Tag) RETURN count(d) AS c").to_list() == [{"c": 1}]

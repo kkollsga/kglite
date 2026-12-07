@@ -11,6 +11,7 @@ before upgrading.
 
 ### Added
 
+- **Ontology classes can opt into secondary-label evaluation with `"applies_to": "any_label"` (#251).** Classes declaring `"applies_to": "any_label"` bind nodes carrying that label in any position across node property rules, relationship `domain`/`range`, `required`, `cardinality`, `ontology_audit()`, and all label-mutating write paths (`CREATE`, `MERGE`, `SET`/`REMOVE n:Label`, `add_nodes(labels=...)`, `add_label`, `remove_label`, `extend()`), including re-checking incident edges on label removal. Default remains primary-only (`"primary_only"`) and `closed_labels` stays primary-only. Reported by @cognite-fholm.
 - **Ontology `domain` and `range` now accept a list of classes (#250).** Relationships whose valid source or target spans multiple classes can declare `"domain": ["Certificate", "Boat"]` or `"range": ["Polar", "Chart"]` (single-class strings remain unchanged and round-trip identically in `.kgl`, WAL, and JSON). Overlapping `is_a` hierarchies are deduplicated across write gates and `ontology_audit()`, and the `required` relationship audit no longer fails with `DirectionMismatch` when one domain class has zero edges yet. Reported by @cognite-fholm.
 
 ### Changed

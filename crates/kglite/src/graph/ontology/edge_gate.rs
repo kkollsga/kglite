@@ -26,8 +26,8 @@ use super::cardinality_gate::{self, CardinalityRule};
 use super::distinct_gate::{self, DistinctRule};
 use super::node_gate::Tally;
 use super::predicates::{
-    domain_violated, edge_property_verdict, has_secondary_label, range_violated, source_exempt,
-    PropertyFailure,
+    domain_violated, domain_violated_node, edge_property_verdict, has_secondary_label,
+    range_violated, range_violated_node, source_exempt, PropertyFailure,
 };
 use super::violation::{OntologyRule, OntologyViolation};
 use super::{Enforcement, OntologyStore, RelationshipDecl, NODE_CHECK_NAMES};
@@ -145,18 +145,19 @@ impl RelRules {
         self.cardinality.is_some()
     }
 
-    /// The maximum-cardinality verdict for a source of `source_type` that
-    /// holds `count` relationships of `rel_type`.
+    /// The maximum-cardinality verdict for a source of `source_type` (and
+    /// optional stored `node`) that holds `count` relationships of `rel_type`.
     pub(crate) fn judge_cardinality(
         &self,
-        store: &OntologyStore,
+        graph: &DirGraph,
         rel_type: &str,
         source_type: &str,
+        node: Option<petgraph::graph::NodeIndex>,
         count: u64,
         tally: &mut Tally,
     ) {
         if let Some(rule) = &self.cardinality {
-            rule.judge(store, rel_type, source_type, count, tally);
+            rule.judge(graph, rel_type, source_type, node, count, tally);
         }
     }
 
@@ -170,6 +171,61 @@ impl RelRules {
         names.sort();
         names.dedup();
         names
+    }
+
+    /// Domain and range against stored endpoint nodes (primary types plus
+    /// opted-in `any_label` secondary labels).
+    pub(crate) fn endpoint_failures_for_nodes(
+        &self,
+        graph: &DirGraph,
+        rel_type: &str,
+        endpoints: (&str, &str),
+        nodes: (petgraph::graph::NodeIndex, petgraph::graph::NodeIndex),
+    ) -> EndpointVerdicts {
+        let (source_type, target_type) = endpoints;
+        let (source, target) = nodes;
+        let mut out = Vec::new();
+        if let Some(severity) = self.domain {
+            if domain_violated_node(graph, &self.decl, source_type, source) {
+                let declared = self
+                    .decl
+                    .domain
+                    .as_ref()
+                    .map(|d| d.display_list())
+                    .unwrap_or_default();
+                out.push((
+                    severity,
+                    self.endpoint_violation(
+                        OntologyRule::Domain,
+                        rel_type,
+                        ("source", source_type),
+                        &declared,
+                        severity,
+                    ),
+                ));
+            }
+        }
+        if let Some(severity) = self.range {
+            if range_violated_node(graph, &self.decl, target_type, target) {
+                let declared = self
+                    .decl
+                    .range
+                    .as_ref()
+                    .map(|r| r.display_list())
+                    .unwrap_or_default();
+                out.push((
+                    severity,
+                    self.endpoint_violation(
+                        OntologyRule::Range,
+                        rel_type,
+                        ("target", target_type),
+                        &declared,
+                        severity,
+                    ),
+                ));
+            }
+        }
+        out
     }
 
     /// Domain and range against the endpoints' primary types.
@@ -389,17 +445,32 @@ impl DirGraph {
                 };
                 let source_type = graph.interner.resolve(source_key);
                 if rules.has_endpoint_rules() {
+                    let target_type = graph.interner.resolve(target_key);
                     let verdicts = endpoint_verdicts
                         .entry((rel_key, source_key, target_key))
                         .or_insert_with(|| {
                             rules.endpoint_failures(
                                 &graph.ontology,
                                 rel_type,
-                                (source_type, graph.interner.resolve(target_key)),
+                                (source_type, target_type),
                             )
                         });
-                    for (severity, violation) in verdicts.iter() {
-                        tally.flag(*severity, violation.clone());
+                    if !verdicts.is_empty()
+                        && graph.has_secondary_labels
+                        && graph.ontology.has_any_label_classes()
+                    {
+                        for (severity, violation) in rules.endpoint_failures_for_nodes(
+                            graph,
+                            rel_type,
+                            (source_type, target_type),
+                            (source, target),
+                        ) {
+                            tally.flag(severity, violation);
+                        }
+                    } else {
+                        for (severity, violation) in verdicts.iter() {
+                            tally.flag(*severity, violation.clone());
+                        }
                     }
                 }
                 rules.judge_properties(

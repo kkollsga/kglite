@@ -1971,6 +1971,20 @@ fn set_node_label(
     let key = graph.interner.get_or_intern(label);
     if graph.add_node_label(node_idx, key) {
         bound_writes.node_label(graph, node_idx, label);
+        if graph.ontology.has_any_label_classes() {
+            graph.note_ontology_touch(node_idx);
+            graph.note_tx_node_created(node_idx);
+            if graph.ontology_rel_gate {
+                let outgoing: Vec<petgraph::graph::EdgeIndex> = graph
+                    .graph
+                    .edges_directed(node_idx, petgraph::Direction::Outgoing)
+                    .map(|er| er.id())
+                    .collect();
+                for edge_idx in outgoing {
+                    graph.note_ontology_edge_touch(edge_idx);
+                }
+            }
+        }
         stats.properties_set += 1;
         // A label add is a modification — bump `updated_at` if the node's type
         // opted in (same post-loop stamp as a property SET).
@@ -2226,6 +2240,21 @@ fn execute_remove(
                     enforce_node_write_scope(graph, node_idx)?;
                     let key = graph.interner.get_or_intern(label);
                     if graph.remove_node_label(node_idx, key)? {
+                        if graph.ontology_rel_gate && graph.ontology.has_any_label_classes() {
+                            let incident: Vec<petgraph::graph::EdgeIndex> = graph
+                                .graph
+                                .edges_directed(node_idx, petgraph::Direction::Outgoing)
+                                .chain(
+                                    graph
+                                        .graph
+                                        .edges_directed(node_idx, petgraph::Direction::Incoming),
+                                )
+                                .map(|er| er.id())
+                                .collect();
+                            for edge_idx in incident {
+                                graph.note_ontology_edge_touch(edge_idx);
+                            }
+                        }
                         stats.properties_removed += 1;
                     }
                 }

@@ -399,7 +399,10 @@ impl DirGraph {
                      abstract class may not shadow a concrete type"
                 ));
             }
-            if !decl.is_abstract && !is_primary {
+            if !decl.is_abstract
+                && !is_primary
+                && decl.applies_to != crate::graph::ontology::LabelScope::AnyLabel
+            {
                 warnings.push(format!(
                     "ontology class '{name}' is concrete but no node type of that name \
                      exists (declare it abstract, or load its nodes)"

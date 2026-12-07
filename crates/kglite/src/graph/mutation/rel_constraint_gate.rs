@@ -333,16 +333,58 @@ impl ConnectionBatchGate<'_> {
             return;
         };
         let store = &graph.ontology;
+        let check_secondary = graph.has_secondary_labels && store.has_any_label_classes();
         if let Some((source_type, target_type)) = self.endpoint_types {
-            let rows = self.matched.len() + self.deferred.len();
-            if rows > 0 {
-                rules.judge_endpoints(
-                    store,
+            let primary_verdicts =
+                rules.endpoint_failures(store, self.connection_type, (source_type, target_type));
+            if primary_verdicts.is_empty() || !check_secondary {
+                let rows = self.matched.len() + self.deferred.len();
+                if rows > 0 {
+                    for (severity, violation) in primary_verdicts {
+                        plan.tally.flag_many(severity, violation, rows);
+                    }
+                }
+                return;
+            }
+            if !self.deferred.is_empty() {
+                for (severity, violation) in &primary_verdicts {
+                    plan.tally
+                        .flag_many(*severity, violation.clone(), self.deferred.len());
+                }
+            }
+            for (_, source, target) in self.matched {
+                for (severity, violation) in rules.endpoint_failures_for_nodes(
+                    graph,
                     self.connection_type,
                     (source_type, target_type),
-                    rows,
-                    &mut plan.tally,
-                );
+                    (*source, *target),
+                ) {
+                    plan.tally.flag(severity, violation);
+                }
+                if plan.tally.is_refused() {
+                    return;
+                }
+            }
+            return;
+        }
+        if check_secondary {
+            for (_, source, target) in self.matched {
+                if let (Some(s), Some(t)) = (
+                    graph.graph.node_type_of(*source),
+                    graph.graph.node_type_of(*target),
+                ) {
+                    for (severity, violation) in rules.endpoint_failures_for_nodes(
+                        graph,
+                        self.connection_type,
+                        (graph.interner.resolve(s), graph.interner.resolve(t)),
+                        (*source, *target),
+                    ) {
+                        plan.tally.flag(severity, violation);
+                    }
+                    if plan.tally.is_refused() {
+                        return;
+                    }
+                }
             }
             return;
         }

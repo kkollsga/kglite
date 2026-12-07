@@ -158,6 +158,34 @@ fn default_version() -> u32 {
     1
 }
 
+/// Which label positions a class declaration's rules bind.
+///
+/// `PrimaryOnly` (the default) evaluates the class only on nodes whose primary
+/// type is the class (or a declared `is_a` descendant). `AnyLabel` also binds
+/// nodes carrying the class as a secondary label (for node rules, relationship
+/// `domain`/`range`, `required`, and `cardinality`). `closed_labels` always
+/// remains primary-only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LabelScope {
+    #[default]
+    PrimaryOnly,
+    AnyLabel,
+}
+
+impl LabelScope {
+    pub fn is_default(&self) -> bool {
+        *self == Self::PrimaryOnly
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::PrimaryOnly => "primary_only",
+            Self::AnyLabel => "any_label",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct ClassDecl {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -168,6 +196,8 @@ pub struct ClassDecl {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub is_abstract: bool,
+    #[serde(default, skip_serializing_if = "LabelScope::is_default")]
+    pub applies_to: LabelScope,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -499,10 +529,6 @@ impl OntologyStore {
         out
     }
 
-    /// Structural validation: the forest invariant, dangling `is_a`
-    /// targets, and the class cap. Graph-aware checks (abstract vs live
-    /// primary types) live in `DirGraph::define_ontology`, which has the
-    /// graph.
     /// Whether `class` (or any declared ancestor of `class`) declares
     /// `property` in `required_properties`, `property_types`, or
     /// `property_values`.
@@ -520,6 +546,25 @@ impl OntologyStore {
         declared_on(class) || self.ancestors(class).iter().any(|a| declared_on(a))
     }
 
+    /// Whether any declared class opts into secondary-label evaluation
+    /// (`applies_to: "any_label"`). Fast-skip gate for primary-only ontologies.
+    pub fn has_any_label_classes(&self) -> bool {
+        self.classes
+            .values()
+            .any(|decl| decl.applies_to == LabelScope::AnyLabel)
+    }
+
+    /// Whether `class` is declared with `applies_to: "any_label"`.
+    pub fn class_applies_to_any_label(&self, class: &str) -> bool {
+        self.classes
+            .get(class)
+            .is_some_and(|decl| decl.applies_to == LabelScope::AnyLabel)
+    }
+
+    /// Structural validation: the forest invariant, dangling `is_a`
+    /// targets, and the class cap. Graph-aware checks (abstract vs live
+    /// primary types) live in `DirGraph::define_ontology`, which has the
+    /// graph.
     pub fn validate(&self) -> Result<(), String> {
         if self.closed_labels && self.classes.is_empty() {
             return Err(
@@ -773,6 +818,7 @@ pub(crate) const NODE_CHECK_NAMES: &[&str] =
 const CLASS_KEYS: &[&str] = &[
     "is_a",
     "abstract",
+    "applies_to",
     "description",
     "by",
     "required_properties",
@@ -948,6 +994,21 @@ fn class_from_value(name: &str, value: &Value, default: Enforcement) -> Result<C
     let property_values = contracts::property_values_from_value(map, &context)?;
     let (enforcement, enforcement_overrides) =
         parse_enforcement(map, &context, NODE_CHECK_NAMES, default)?;
+    let applies_to = match map.get("applies_to") {
+        None | Some(Value::Null) => LabelScope::PrimaryOnly,
+        Some(Value::String(s)) if s == "primary_only" => LabelScope::PrimaryOnly,
+        Some(Value::String(s)) if s == "any_label" => LabelScope::AnyLabel,
+        Some(Value::String(other)) => {
+            return Err(format!(
+                "{context}: 'applies_to' value '{other}' is not one of 'primary_only', 'any_label'"
+            ))
+        }
+        Some(_) => {
+            return Err(format!(
+                "{context}: 'applies_to' must be 'primary_only' or 'any_label'"
+            ))
+        }
+    };
     Ok(ClassDecl {
         required_properties,
         property_types,
@@ -956,6 +1017,7 @@ fn class_from_value(name: &str, value: &Value, default: Enforcement) -> Result<C
         enforcement_overrides,
         is_a: opt_string(map, "is_a", name)?,
         is_abstract: opt_bool(map, "abstract", name)?,
+        applies_to,
         description: opt_string(map, "description", name)?,
         by: opt_string(map, "by", name)?,
     })
@@ -1569,6 +1631,46 @@ mod tests {
             r#"{"relationships": {"R": {"domain": [""]}}}"#,
             r#"{"relationships": {"R": {"range": [42]}}}"#,
             r#"{"relationships": {"R": {"domain": 7}}}"#,
+        ] {
+            assert!(parse(bad).is_err(), "expected error for: {bad}");
+        }
+    }
+
+    #[test]
+    fn class_applies_to_parses_defaults_and_round_trips() {
+        let store = parse(
+            r#"{"classes": {
+                "Boat": {"required_properties": ["name"]},
+                "SailingVessel": {"applies_to": "any_label", "required_properties": ["sail_area"]},
+                "ExplicitPrimary": {"applies_to": "primary_only"}
+            }}"#,
+        )
+        .unwrap();
+        assert_eq!(store.classes["Boat"].applies_to, LabelScope::PrimaryOnly);
+        assert_eq!(
+            store.classes["SailingVessel"].applies_to,
+            LabelScope::AnyLabel
+        );
+        assert_eq!(
+            store.classes["ExplicitPrimary"].applies_to,
+            LabelScope::PrimaryOnly
+        );
+        assert!(store.has_any_label_classes());
+        assert!(store.class_applies_to_any_label("SailingVessel"));
+        assert!(!store.class_applies_to_any_label("Boat"));
+
+        let doc = ontology_to_json(&store).unwrap();
+        assert!(doc["classes"]["Boat"].get("applies_to").is_none());
+        assert_eq!(doc["classes"]["SailingVessel"]["applies_to"], "any_label");
+        assert!(doc["classes"]["ExplicitPrimary"]
+            .get("applies_to")
+            .is_none());
+        let back = ontology_from_json(&doc.to_string()).unwrap();
+        assert_eq!(back, store);
+
+        for bad in [
+            r#"{"classes": {"C": {"applies_to": "secondary_only"}}}"#,
+            r#"{"classes": {"C": {"applies_to": true}}}"#,
         ] {
             assert!(parse(bad).is_err(), "expected error for: {bad}");
         }

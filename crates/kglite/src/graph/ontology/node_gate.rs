@@ -17,7 +17,8 @@ use std::collections::{BTreeMap, HashMap};
 use petgraph::graph::NodeIndex;
 
 use super::predicates::{
-    declared_node_properties, label_allowed, property_fails, stored_property_value,
+    declared_node_properties, label_allowed, property_fails, secondary_any_label_classes,
+    stored_property_value,
 };
 use super::violation::{OntologyRule, OntologyViolation};
 use super::{ClassDecl, Enforcement, OntologyStore, NODE_CHECK_NAMES};
@@ -96,6 +97,29 @@ impl TypeRules {
             }
         }
         Self { label, rules }
+    }
+
+    /// Property rules declared directly on a single `class` (without ancestors
+    /// or `closed_labels`), for judging secondary `any_label` classes.
+    fn single_class_rules(store: &OntologyStore, class: &str) -> Vec<PropertyRule> {
+        let Some(decl) = store.classes.get(class) else {
+            return Vec::new();
+        };
+        let mut rules = Vec::new();
+        for &check in NODE_CHECK_NAMES {
+            let severity = decl.enforcement_for(check);
+            let properties = declared_node_properties(decl, check);
+            if enforced(severity) && !properties.is_empty() {
+                rules.push(PropertyRule {
+                    class: class.to_string(),
+                    decl: decl.clone(),
+                    check,
+                    severity,
+                    properties,
+                });
+            }
+        }
+        rules
     }
 
     /// No enforced rule binds this type: its nodes need no per-node work.
@@ -399,7 +423,10 @@ impl DirGraph {
         touched.dedup();
         {
             let graph: &DirGraph = self;
+            let check_secondary =
+                graph.has_secondary_labels && graph.ontology.has_any_label_classes();
             let mut by_type: HashMap<InternedKey, Option<TypeRules>> = HashMap::new();
+            let mut by_secondary: HashMap<String, Vec<PropertyRule>> = HashMap::new();
             for idx in touched {
                 let Some(view) = graph.graph.node_view(idx) else {
                     continue;
@@ -410,19 +437,52 @@ impl DirGraph {
                     let rules = TypeRules::build(&graph.ontology, primary_type);
                     (!rules.is_empty()).then_some(rules)
                 });
-                let Some(rules) = rules else {
-                    continue;
-                };
-                rules.judge_label(primary_type, tally);
-                if rules.has_property_rules() && !is_provisional_stub(&view) {
-                    rules.judge_values(
-                        primary_type,
-                        |property| stored_property_value(graph, &view, primary_type, property),
-                        tally,
-                    );
+                let provisional = is_provisional_stub(&view);
+                if let Some(rules) = rules {
+                    rules.judge_label(primary_type, tally);
+                    if rules.has_property_rules() && !provisional {
+                        rules.judge_values(
+                            primary_type,
+                            |property| stored_property_value(graph, &view, primary_type, property),
+                            tally,
+                        );
+                    }
+                    if tally.is_refused() {
+                        break;
+                    }
                 }
-                if tally.is_refused() {
-                    break;
+                if check_secondary && !provisional {
+                    for extra_class in secondary_any_label_classes(graph, primary_type, idx) {
+                        let class_rules =
+                            by_secondary.entry(extra_class.clone()).or_insert_with(|| {
+                                TypeRules::single_class_rules(&graph.ontology, &extra_class)
+                            });
+                        for rule in class_rules.iter() {
+                            for property in &rule.properties {
+                                let value =
+                                    stored_property_value(graph, &view, primary_type, property);
+                                if property_fails(&rule.decl, rule.check, property, value.as_ref())
+                                {
+                                    tally.flag(
+                                        rule.severity,
+                                        rule.violation(primary_type, property),
+                                    );
+                                    if tally.is_refused() {
+                                        break;
+                                    }
+                                }
+                            }
+                            if tally.is_refused() {
+                                break;
+                            }
+                        }
+                        if tally.is_refused() {
+                            break;
+                        }
+                    }
+                    if tally.is_refused() {
+                        break;
+                    }
                 }
             }
         }
@@ -430,5 +490,84 @@ impl DirGraph {
             Some(violation) => Err(self.record_ontology_violation(violation)),
             None => Ok(()),
         }
+    }
+
+    /// Snapshot the graph before a multi-step batch that will attach secondary
+    /// labels, returning `None` when no class uses `LabelScope::AnyLabel` or no
+    /// ontology write gate is active.
+    pub fn snapshot_for_any_label_gate(&self) -> Option<Self> {
+        (self.ontology.has_any_label_classes()
+            && (self.ontology_node_gate
+                || self.ontology_rel_gate
+                || self.ontology_tx_judges_here()))
+        .then(|| self.fork_transaction())
+    }
+
+    /// Run a bulk label addition (`added == true`) or removal (`added == false`)
+    /// on `indices` under the ontology write gates, rolling back atomically on
+    /// an `error`-level refusal and returning any `warn`-level lines.
+    ///
+    /// Fast-paths to a single branch when no class opts into
+    /// `LabelScope::AnyLabel` or no write gate is active.
+    pub fn checked_label_mutation<T>(
+        &mut self,
+        indices: &[NodeIndex],
+        added: bool,
+        mutate: impl FnOnce(&mut DirGraph) -> Result<T, String>,
+    ) -> Result<(T, Vec<String>), String> {
+        let active = self.ontology.has_any_label_classes()
+            && (self.ontology_node_gate
+                || self.ontology_rel_gate
+                || self.ontology_tx_judges_here());
+        if !active {
+            return mutate(self).map(|value| (value, Vec::new()));
+        }
+        let snapshot = self.fork_transaction();
+        let verdict = mutate(self).and_then(|value| {
+            let mut tally = Tally::default();
+            if added {
+                for &idx in indices {
+                    self.note_ontology_touch(idx);
+                    self.note_tx_node_created(idx);
+                    if self.ontology_rel_gate {
+                        let outgoing: Vec<petgraph::graph::EdgeIndex> = self
+                            .graph
+                            .edges_directed(idx, petgraph::Direction::Outgoing)
+                            .map(|er| er.id())
+                            .collect();
+                        for edge_idx in outgoing {
+                            self.note_ontology_edge_touch(edge_idx);
+                        }
+                    }
+                }
+            } else if self.ontology_rel_gate {
+                for &idx in indices {
+                    let incident: Vec<petgraph::graph::EdgeIndex> = self
+                        .graph
+                        .edges_directed(idx, petgraph::Direction::Outgoing)
+                        .chain(
+                            self.graph
+                                .edges_directed(idx, petgraph::Direction::Incoming),
+                        )
+                        .map(|er| er.id())
+                        .collect();
+                    for edge_idx in incident {
+                        self.note_ontology_edge_touch(edge_idx);
+                    }
+                }
+            }
+            self.judge_touched_nodes(&mut tally)?;
+            self.judge_touched_edges(&mut tally)?;
+            if self.ontology_tx_judges_here() {
+                self.judge_transaction_end_into(&mut tally)?;
+            }
+            Ok((value, tally.warnings()))
+        });
+        if verdict.is_err() {
+            let parked = self.pending_constraint_violation.take();
+            *self = snapshot;
+            self.pending_constraint_violation = parked;
+        }
+        verdict
     }
 }

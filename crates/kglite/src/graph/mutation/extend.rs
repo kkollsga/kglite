@@ -395,7 +395,7 @@ fn merge_rows(
     let empty_labels = gate_label_carriers(target, &node_groups, &label_carriers, conflict_mode)?;
     report.warnings.extend(empty_labels.warning());
     write_node_groups(target, source, node_groups, conflict_handling, report)?;
-    union_labels(target, label_carriers, report);
+    union_labels(target, label_carriers, report)?;
     copy_spatial_configs(target, source);
     merge_edge_groups(target, edge_groups, &owned, conflict_handling, report)
 }
@@ -561,17 +561,30 @@ fn union_labels(
     target: &mut DirGraph,
     label_carriers: Vec<(String, Value, Vec<String>)>,
     report: &mut ExtendReport,
-) {
+) -> Result<(), String> {
+    let mut touched = Vec::new();
     for (node_type, id, secondaries) in label_carriers {
         if let Some(target_idx) = target.lookup_by_id(&node_type, &id) {
+            let mut changed = false;
             for label in secondaries {
                 let key = target.interner.get_or_intern(&label);
                 if target.add_node_label(target_idx, key) {
                     report.labels_unioned += 1;
+                    changed = true;
                 }
+            }
+            if changed {
+                touched.push(target_idx);
             }
         }
     }
+    if !touched.is_empty() {
+        let (_, warns) = target.checked_label_mutation(&touched, true, |_| Ok(()))?;
+        for w in warns {
+            report.warnings.push(w);
+        }
+    }
+    Ok(())
 }
 
 /// Route each source edge group through `add_connections`, tallying the

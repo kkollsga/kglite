@@ -33,14 +33,16 @@ use petgraph::graph::NodeIndex;
 
 use super::rule_procedures::{
     execute_cardinality_violation, execute_inverse_violation, execute_transitivity_violation,
-    missing_required_edge_for_type, require_node_yield, type_indices,
+    missing_required_edge_for_type, require_node_yield, require_scalar_yield, type_indices,
 };
 use crate::datatypes::values::Value;
 use crate::graph::core::iterators::GraphEdgeRef;
 use crate::graph::languages::cypher::ast::YieldItem;
 use crate::graph::languages::cypher::result::ResultRow;
 use crate::graph::ontology::distinct_gate;
-use crate::graph::ontology::predicates::{self, accepted_types_all, has_secondary_label};
+use crate::graph::ontology::predicates::{
+    self, accepted_types_all, has_secondary_label, secondary_nodes_for_endpoints,
+};
 use crate::graph::ontology::RelationshipDecl;
 use crate::graph::schema::{DirGraph, InternedKey};
 use crate::graph::storage::GraphRead;
@@ -94,6 +96,15 @@ pub(super) fn scan_endpoint_mismatch(
     is_accepted: impl Fn(&str) -> bool,
     check_source: bool,
 ) -> Vec<(NodeIndex, NodeIndex)> {
+    scan_endpoint_mismatch_nodes(graph, edges, |ty, _| is_accepted(ty), check_source)
+}
+
+fn scan_endpoint_mismatch_nodes(
+    graph: &DirGraph,
+    edges: &[GraphEdgeRef<'_>],
+    is_accepted: impl Fn(&str, NodeIndex) -> bool,
+    check_source: bool,
+) -> Vec<(NodeIndex, NodeIndex)> {
     let mut out = Vec::new();
     for er in edges {
         let subject = if check_source {
@@ -104,7 +115,7 @@ pub(super) fn scan_endpoint_mismatch(
         let Some(n) = graph.graph.node_view(subject) else {
             continue;
         };
-        if !is_accepted(n.node_type_str(&graph.interner)) {
+        if !is_accepted(n.node_type_str(&graph.interner), subject) {
             out.push((er.source(), er.target()));
         }
     }
@@ -416,14 +427,14 @@ fn check_rows(
             };
             let src_var = require_node_yield(yield_items, proc, "source")?;
             let tgt_var = require_node_yield(yield_items, proc, "target")?;
-            let pairs = scan_endpoint_mismatch(
+            let pairs = scan_endpoint_mismatch_nodes(
                 graph,
                 edges,
-                |actual| {
+                |actual, node| {
                     if check_source {
-                        !predicates::domain_violated(store, decl, actual)
+                        !predicates::domain_violated_node(graph, decl, actual, node)
                     } else {
-                        !predicates::range_violated(store, decl, actual)
+                        !predicates::range_violated_node(graph, decl, actual, node)
                     }
                 },
                 check_source,
@@ -438,13 +449,38 @@ fn check_rows(
             };
             let node_var = require_node_yield(yield_items, "missing_required_edge", "node")?;
             let mut rows = Vec::new();
-            for node_type in accepted_types_all(store, domain.as_slice()) {
-                if !live(graph, &node_type) {
+            let primary_types = accepted_types_all(store, domain.as_slice());
+            let mut seen_primary: FxHashSet<NodeIndex> = FxHashSet::default();
+            let secondary = secondary_nodes_for_endpoints(graph, domain.as_slice());
+            for node_type in &primary_types {
+                if !live(graph, node_type) {
                     continue;
                 }
+                if !secondary.is_empty() {
+                    if let Ok(nodes) = type_indices(graph, node_type) {
+                        seen_primary.extend(nodes.iter());
+                    }
+                }
                 rows.extend(missing_required_edge_for_type(
-                    graph, &node_type, rel, &node_var,
+                    graph, node_type, rel, &node_var,
                 )?);
+            }
+            if !secondary.is_empty() {
+                let edge_key = InternedKey::from_str(rel);
+                for nidx in secondary {
+                    if seen_primary.contains(&nidx) {
+                        continue;
+                    }
+                    let has_edge = graph
+                        .graph
+                        .edges_directed(nidx, petgraph::Direction::Outgoing)
+                        .any(|er| er.connection_type() == edge_key);
+                    if !has_edge {
+                        let mut row = ResultRow::new();
+                        row.node_bindings.insert(node_var.clone(), nidx);
+                        rows.push(row);
+                    }
+                }
             }
             let exempt = rows
                 .iter()
@@ -505,11 +541,19 @@ fn check_rows(
             };
             let card = decl.cardinality.expect("gated on presence");
             let mut rows = Vec::new();
-            for node_type in accepted_types_all(store, domain.as_slice()) {
-                if !live(graph, &node_type) {
+            let primary_types = accepted_types_all(store, domain.as_slice());
+            let secondary = secondary_nodes_for_endpoints(graph, domain.as_slice());
+            let mut seen_primary: FxHashSet<NodeIndex> = FxHashSet::default();
+            for node_type in &primary_types {
+                if !live(graph, node_type) {
                     continue;
                 }
-                let mut params = string_params(&[("type", &node_type), ("edge", rel)]);
+                if !secondary.is_empty() {
+                    if let Ok(nodes) = type_indices(graph, node_type) {
+                        seen_primary.extend(nodes.iter());
+                    }
+                }
+                let mut params = string_params(&[("type", node_type), ("edge", rel)]);
                 if let Some(min) = card.min {
                     params.insert("min".to_string(), Value::Int64(min as i64));
                 }
@@ -517,6 +561,33 @@ fn check_rows(
                     params.insert("max".to_string(), Value::Int64(max as i64));
                 }
                 rows.extend(execute_cardinality_violation(graph, &params, yield_items)?);
+            }
+            if !secondary.is_empty() {
+                let node_var = require_node_yield(yield_items, "cardinality_violation", "node")?;
+                let count_var =
+                    require_scalar_yield(yield_items, "cardinality_violation", "count")?;
+                let min_count = card.min.unwrap_or(0) as usize;
+                let max_count = card.max.map(|v| v as usize);
+                let edge_key = InternedKey::from_str(rel);
+                for nidx in secondary {
+                    if seen_primary.contains(&nidx) {
+                        continue;
+                    }
+                    let count = graph
+                        .graph
+                        .edges_directed(nidx, petgraph::Direction::Outgoing)
+                        .filter(|er| er.connection_type() == edge_key)
+                        .count();
+                    let too_few = count < min_count;
+                    let too_many = max_count.is_some_and(|m| count > m);
+                    if too_few || too_many {
+                        let mut row = ResultRow::new();
+                        row.node_bindings.insert(node_var.clone(), nidx);
+                        row.projected
+                            .insert(count_var.clone(), Value::Int64(count as i64));
+                        rows.push(row);
+                    }
+                }
             }
             Ok(CheckOutcome::plain(rows))
         }
@@ -1036,11 +1107,22 @@ fn check_total(
             let Some(domain) = decl.domain.as_ref() else {
                 return 0;
             };
-            accepted_types_all(&graph.ontology, domain.as_slice())
-                .iter()
-                .filter_map(|t| type_indices(graph, t).ok())
-                .map(|nodes| nodes.iter().count())
-                .sum()
+            let secondary = secondary_nodes_for_endpoints(graph, domain.as_slice());
+            if secondary.is_empty() {
+                return accepted_types_all(&graph.ontology, domain.as_slice())
+                    .iter()
+                    .filter_map(|t| type_indices(graph, t).ok())
+                    .map(|nodes| nodes.iter().count())
+                    .sum();
+            }
+            let mut seen: FxHashSet<NodeIndex> = FxHashSet::default();
+            for t in accepted_types_all(&graph.ontology, domain.as_slice()) {
+                if let Ok(nodes) = type_indices(graph, &t) {
+                    seen.extend(nodes.iter());
+                }
+            }
+            seen.extend(secondary);
+            seen.len()
         }
     }
 }

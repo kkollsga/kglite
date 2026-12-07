@@ -21,9 +21,12 @@ use petgraph::Direction;
 
 use super::edge_gate::RelRules;
 use super::node_gate::Tally;
-use super::predicates::{accepted_types_all, endpoint_accepted_any};
+use super::predicates::{
+    accepted_types_all, endpoint_accepted_any, endpoint_accepted_node,
+    secondary_nodes_for_endpoints,
+};
 use super::violation::{OntologyRule, OntologyViolation};
-use super::{EndpointSpec, Enforcement, OntologyStore, RelationshipDecl};
+use super::{EndpointSpec, Enforcement, RelationshipDecl};
 use crate::datatypes::values::Value;
 use crate::graph::constraints::EntityKind;
 use crate::graph::mutation::rel_constraint_gate::RowFolding;
@@ -55,17 +58,23 @@ impl CardinalityRule {
         })
     }
 
-    /// Flag a source of primary type `source_type` that would hold `count`
-    /// relationships of `rel_type`.
+    /// Flag a source of primary type `source_type` (and optional stored `node`
+    /// for `any_label` secondary labels) that would hold `count` relationships
+    /// of `rel_type`.
     pub(crate) fn judge(
         &self,
-        store: &OntologyStore,
+        graph: &DirGraph,
         rel_type: &str,
         source_type: &str,
+        node: Option<NodeIndex>,
         count: u64,
         tally: &mut Tally,
     ) {
-        if count <= self.max || !endpoint_accepted_any(store, self.domain.as_slice(), source_type) {
+        let accepted = match node {
+            Some(idx) => endpoint_accepted_node(graph, self.domain.as_slice(), source_type, idx),
+            None => endpoint_accepted_any(&graph.ontology, self.domain.as_slice(), source_type),
+        };
+        if count <= self.max || !accepted {
             return;
         }
         tally.flag(
@@ -114,9 +123,10 @@ pub(crate) fn judge_sources(
         };
         let count = outgoing_targets(graph, source, rel_key).len() as u64;
         rules.judge_cardinality(
-            &graph.ontology,
+            graph,
             graph.interner.resolve(rel_key),
             graph.interner.resolve(source_type),
+            Some(source),
             count,
             tally,
         );
@@ -174,9 +184,10 @@ pub(crate) fn judge_frame(
         };
         if added > 0 {
             rules.judge_cardinality(
-                &graph.ontology,
+                graph,
                 rel_type,
                 graph.interner.resolve(source_type),
+                Some(source),
                 (stored.len() + added) as u64,
                 tally,
             );
@@ -201,7 +212,7 @@ pub(crate) fn judge_frame(
         } else {
             targets.iter().collect::<HashSet<_>>().len()
         };
-        rules.judge_cardinality(&graph.ontology, rel_type, source_type, count as u64, tally);
+        rules.judge_cardinality(graph, rel_type, source_type, None, count as u64, tally);
         if tally.is_refused() {
             return;
         }
@@ -219,15 +230,21 @@ pub(crate) fn stored_max_violations(graph: &DirGraph, rel_type: &str) -> u64 {
         return 0;
     };
     let conn_key = InternedKey::from_str(rel_type);
+    let mut seen = HashSet::new();
     let mut over = 0;
     for node_type in accepted_types_all(&graph.ontology, domain.as_slice()) {
         let Some(nodes) = graph.type_indices.get(&node_type) else {
             continue;
         };
         for node in nodes.iter() {
-            if outgoing_targets(graph, node, conn_key).len() as u64 > max {
+            if seen.insert(node) && outgoing_targets(graph, node, conn_key).len() as u64 > max {
                 over += 1;
             }
+        }
+    }
+    for node in secondary_nodes_for_endpoints(graph, domain.as_slice()) {
+        if seen.insert(node) && outgoing_targets(graph, node, conn_key).len() as u64 > max {
+            over += 1;
         }
     }
     over

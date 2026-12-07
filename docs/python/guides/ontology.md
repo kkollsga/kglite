@@ -55,6 +55,7 @@ KGLite checks the rules below when it installs a declaration.
 ### Classes and hierarchy
 
 - `is_a` is a **forest**: one parent per class, no cycles, and parents must be declared. You model multi-role nodes with secondary labels on nodes, not with multiple inheritance in the class graph.
+- By default, class rules and relationship endpoints match a node's **primary** label (plus `is_a` descendants). Set `"applies_to": "any_label"` on a class to match secondary labels too. This covers `CREATE`, `SET n:L`, `REMOVE n:L`, `add_nodes(labels=...)`, `add_label`, and `remove_label`. `closed_labels` stays primary-only so ad-hoc tags keep working.
 - Class names share the label namespace. This keeps `MATCH (n:X)` at exactly one meaning per name:
   - A class naming a live node type is *concrete*.
   - A class naming none must usually be `abstract: True`.

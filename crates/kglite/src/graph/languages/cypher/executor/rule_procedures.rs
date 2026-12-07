@@ -1243,7 +1243,7 @@ fn require_two_node_yields(
 
 /// The [`require_node_yield`] lookup, for yields that flow into
 /// `row.projected` rather than `row.node_bindings` (`count`, `distance_m`).
-fn require_scalar_yield(
+pub(super) fn require_scalar_yield(
     yield_items: &[YieldItem],
     proc: &str,
     expected: &str,

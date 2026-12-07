@@ -10,7 +10,7 @@ use crate::graph::languages::cypher::ast::YieldItem;
 use crate::graph::languages::cypher::result::ResultRow;
 use crate::graph::ontology::predicates::{
     accepted_types, declared_node_properties as declared_properties, label_allowed,
-    node_property_failures,
+    node_property_failures, secondary_nodes_for_endpoints,
 };
 use crate::graph::ontology::{ClassDecl, NODE_CHECK_NAMES};
 use crate::graph::schema::DirGraph;
@@ -33,11 +33,22 @@ fn findings(
 ) -> (usize, Vec<Finding>) {
     let mut total = 0;
     let mut out = Vec::new();
+    let check_secondary = graph.has_secondary_labels && graph.ontology.has_any_label_classes();
+    let mut seen = if check_secondary {
+        Some(std::collections::HashSet::new())
+    } else {
+        None
+    };
     for primary_type in accepted_types(&graph.ontology, class) {
         let Some(nodes) = graph.type_indices.get(&primary_type) else {
             continue;
         };
         for node in nodes.iter() {
+            if let Some(ref mut set) = seen {
+                if !set.insert(node) {
+                    continue;
+                }
+            }
             let Some(view) = graph.graph.node_view(node) else {
                 continue;
             };
@@ -48,6 +59,27 @@ fn findings(
                 out.push(Finding {
                     node,
                     primary_type: primary_type.clone(),
+                    properties: failed,
+                });
+            }
+        }
+    }
+    if let Some(ref mut set) = seen {
+        for node in secondary_nodes_for_endpoints(graph, &[class.to_string()]) {
+            if !set.insert(node) {
+                continue;
+            }
+            let Some(view) = graph.graph.node_view(node) else {
+                continue;
+            };
+            let primary_type = view.node_type_str(&graph.interner).to_string();
+            total += 1;
+            let failed =
+                node_property_failures(graph, &view, &primary_type, decl, check, properties);
+            if !failed.is_empty() {
+                out.push(Finding {
+                    node,
+                    primary_type,
                     properties: failed,
                 });
             }

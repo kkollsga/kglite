@@ -45,6 +45,9 @@ pub(super) fn write_ontology(xml: &mut String, graph: &DirGraph, focus: Option<&
         if decl.is_abstract {
             attrs.push_str(" abstract=\"true\"");
         }
+        if decl.applies_to == crate::graph::ontology::LabelScope::AnyLabel {
+            attrs.push_str(" applies_to=\"any_label\"");
+        }
         if let Some(parent) = &decl.is_a {
             attrs.push_str(&format!(" is_a=\"{}\"", xml_escape(parent)));
         }

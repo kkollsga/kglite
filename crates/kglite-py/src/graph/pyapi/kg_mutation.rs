@@ -879,7 +879,11 @@ fn prepare_batch_labels<'py>(
 
 /// Stamp every label on each batch node, found by id. Idempotent — a label
 /// already present (or equal to the primary type) is a no-op.
-fn apply_batch_labels(graph: &mut DirGraph, node_type: &str, prepared: &PreparedLabels) {
+fn apply_batch_labels(
+    graph: &mut DirGraph,
+    node_type: &str,
+    prepared: &PreparedLabels,
+) -> Vec<petgraph::graph::NodeIndex> {
     graph.build_id_index(node_type);
     // One id-resolution pass, then one bulk stamp per label — the nested
     // per-row × per-label add_node_label loop this replaces was quadratic
@@ -892,6 +896,7 @@ fn apply_batch_labels(graph: &mut DirGraph, node_type: &str, prepared: &Prepared
     for &key in &prepared.labels {
         graph.add_node_labels_bulk(&indices, key);
     }
+    indices
 }
 
 /// An `add_nodes` call's inline timeseries, read and validated in full before
@@ -1401,6 +1406,9 @@ impl KnowledgeGraph {
                     .map_err(|e| {
                         crate::error_py::kg_to_pyerr(crate::error::KgError::Argument(e))
                     })?;
+                let label_snapshot = labels
+                    .as_ref()
+                    .and_then(|_| graph.snapshot_for_any_label_gate());
                 let result = apply_node_batch(
                     py,
                     graph,
@@ -1421,8 +1429,29 @@ impl KnowledgeGraph {
                 if let Some(prepared) = timeseries {
                     apply_timeseries(py, graph, &node_type, prepared);
                 }
+                let mut label_ont_warnings = Vec::new();
                 if let Some(prepared) = &labels {
-                    apply_batch_labels(graph, &node_type, prepared);
+                    let indices = apply_batch_labels(graph, &node_type, prepared);
+                    if let Some(snapshot) = label_snapshot {
+                        match graph.checked_label_mutation(&indices, true, |_| Ok(())) {
+                            Ok(((), warns)) => label_ont_warnings = warns,
+                            Err(msg) => {
+                                let err = crate::error_py::kg_to_pyerr(
+                                    graph.take_constraint_error(&msg).unwrap_or(
+                                        crate::error::KgError::CypherExecution {
+                                            message: msg,
+                                            position: None,
+                                        },
+                                    ),
+                                );
+                                *graph = snapshot;
+                                return Err(err);
+                            }
+                        }
+                    }
+                }
+                if !label_ont_warnings.is_empty() {
+                    crate::graph::warn_all(py, &label_ont_warnings)?;
                 }
 
                 cursor.selection.clear();
@@ -1730,11 +1759,24 @@ impl KnowledgeGraph {
             }
             let warning = kglite_core::api::temporal::check_label_stamp(g, &indices, label)
                 .map_err(|e| crate::error_py::kg_to_pyerr(crate::error::KgError::Argument(e)))?;
-            let (labelled, bulk_skipped) = g.add_node_labels_bulk(&indices, key);
+            let ((labelled, bulk_skipped), ont_warnings) = g
+                .checked_label_mutation(&indices, true, |g| {
+                    Ok(g.add_node_labels_bulk(&indices, key))
+                })
+                .map_err(|msg| {
+                    crate::error_py::kg_to_pyerr(g.take_constraint_error(&msg).unwrap_or(
+                        crate::error::KgError::CypherExecution {
+                            message: msg,
+                            position: None,
+                        },
+                    ))
+                })?;
             let skipped = missing + bulk_skipped;
-            Ok((labelled, skipped, warning))
+            let mut all_warnings: Vec<String> = warning.into_iter().collect();
+            all_warnings.extend(ont_warnings);
+            Ok((labelled, skipped, all_warnings))
         })?;
-        crate::graph::warn_all(py, warning.as_slice())?;
+        crate::graph::warn_all(py, &warning)?;
         let result = PyDict::new(py);
         result.set_item("labelled", labelled)?;
         result.set_item("skipped", skipped)?;
@@ -1767,7 +1809,7 @@ impl KnowledgeGraph {
 
         this.check_durable_owner()?;
         validate_interner_names(this.graph(), [label])?;
-        let (removed, skipped) = this.logged_write(|g| {
+        let (removed, skipped, ont_warnings) = this.logged_write(|g| {
             if !g.type_indices.contains_key(node_type) {
                 return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
                     "Node type '{}' does not exist in the graph",
@@ -1779,23 +1821,38 @@ impl KnowledgeGraph {
                 .interner
                 .try_get_or_intern(label)
                 .map_err(|e| crate::error_py::kg_to_pyerr(crate::error::KgError::from(e)))?;
-            let mut removed = 0usize;
-            let mut skipped = 0usize;
+            let mut missing = 0usize;
+            let mut indices = Vec::with_capacity(ids.len());
             for item in ids.iter() {
                 let id_val = py_in::py_value_to_value(&item)?;
                 match g.lookup_by_id(node_type, &id_val) {
-                    Some(idx) => match g.remove_node_label(idx, key) {
-                        Ok(true) => removed += 1,
-                        Ok(false) => skipped += 1,
-                        Err(e) => {
-                            return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(e));
-                        }
-                    },
-                    None => skipped += 1,
+                    Some(idx) => indices.push(idx),
+                    None => missing += 1,
                 }
             }
-            Ok((removed, skipped))
+            let ((removed, rem_skipped), ont_warnings) = g
+                .checked_label_mutation(&indices, false, |g| {
+                    let mut removed = 0usize;
+                    let mut rem_skipped = 0usize;
+                    for &idx in &indices {
+                        if g.remove_node_label(idx, key)? {
+                            removed += 1;
+                        } else {
+                            rem_skipped += 1;
+                        }
+                    }
+                    Ok((removed, rem_skipped))
+                })
+                .map_err(|msg| {
+                    if let Some(kg_err) = g.take_constraint_error(&msg) {
+                        crate::error_py::kg_to_pyerr(kg_err)
+                    } else {
+                        PyErr::new::<pyo3::exceptions::PyValueError, _>(msg)
+                    }
+                })?;
+            Ok((removed, missing + rem_skipped, ont_warnings))
         })?;
+        crate::graph::warn_all(py, &ont_warnings)?;
         let result = PyDict::new(py);
         result.set_item("removed", removed)?;
         result.set_item("skipped", skipped)?;
