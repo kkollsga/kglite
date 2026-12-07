@@ -41,7 +41,7 @@ rustyline = "19"
 ctrlc = "3.2"
 
 # `.mode json` output via kglite::api::param::kglite_value_to_json.
-serde_json = "1.0.154"
+serde_json = "1.0.157"
 
 # The hand-written `Serialize` for a JSON result row. serde_json's *serializer*
 # writes `serialize_map` entries in iteration order, while its `Value::Object`

@@ -9,6 +9,10 @@ before upgrading.
 
 ## [Unreleased]
 
+### Security
+
+- **Updated `serde_json` to `1.0.157` (RUSTSEC-2026-0649, RUSTSEC-2026-0650) and `calamine` to `0.40.0` (RUSTSEC-2026-0628).**
+
 ## [0.21.9] - 2026-12-02
 
 ### Changed

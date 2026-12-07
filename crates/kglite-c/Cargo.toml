@@ -39,7 +39,7 @@ kglite = { version = "0.21.9", path = "../kglite", default-features = false }
 # Serde stack — needed to serialize Value to JSON at the C
 # boundary (the design doc fixes JSON-at-boundary for nested
 # value types in §7).
-serde_json = "1.0.154"
+serde_json = "1.0.157"
 mimalloc = { version = "0.1.49", default-features = false, features = ["v2"] }
 
 [build-dependencies]

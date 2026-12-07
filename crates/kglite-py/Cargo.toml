@@ -115,7 +115,7 @@ kglite-mcp-server = { path = "../kglite-mcp-server", default-features = false, o
 # through its default-on, in-process `kglite-mcp-server` dependency above;
 # diagnostic builds can omit that server with `--no-default-features`.
 
-serde_json = "1.0.154"
+serde_json = "1.0.157"
 petgraph = { version = "0.8.3", features = ["serde-1"] }
 chrono = { version = "0.4.45", features = ["serde"] }
 # 1.13.1 is a real minimum: mcp-methods 0.6.1 requires regex ^1.13.1 (tokenizers
