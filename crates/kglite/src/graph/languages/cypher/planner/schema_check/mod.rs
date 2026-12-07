@@ -1,17 +1,26 @@
 //! Schema validation pass — runs after parse, before optimize.
 //!
-//! Catches unknown property references inside **pattern-literal syntax**
-//! (`{prop: value}`) before the executor commits to a scan. These are
-//! unambiguously property names — a typo here can never be a virtual
-//! column or computed alias, so rejecting produces zero false positives.
+//! Always validates variable scope across projections, subqueries, expressions,
+//! and updates. Under `lock_schema()` (`graph.schema_locked == true`), also
+//! rejects unknown labels and unknown property references inside
+//! **pattern-literal syntax** (`{prop: value}`) before the executor commits to
+//! a scan.
+//!
+//! On an **open (unlocked) schema**, pattern-literal properties are never
+//! fatal: `CREATE`/`MERGE` may introduce new properties (matching `SET`), and
+//! unseen properties in `MATCH` / `OPTIONAL MATCH` / `EXISTS` patterns emit
+//! non-fatal query warnings through [`collect_query_warnings`] (matching
+//! `WHERE` and `RETURN`).
 //!
 //! Covers:
-//! - Variable scope across projections, subqueries, expressions, and updates.
-//! - `MATCH (n:T {prop: v})` and `OPTIONAL MATCH` (read patterns).
-//! - `EXISTS { MATCH (n:T {prop: v}) }` inside WHERE / AND / OR / NOT
-//!   subqueries.
-//! - **`CREATE (n:T {prop: v})`** and `CREATE`-style multi-element paths.
-//! - **`MERGE (n:T {prop: v})`** including the embedded `CREATE` shape.
+//! - Variable scope across projections, subqueries, expressions, and updates
+//!   (always active).
+//! - Under `lock_schema()`:
+//!   - `MATCH (n:T {prop: v})` and `OPTIONAL MATCH` (read patterns).
+//!   - `EXISTS { MATCH (n:T {prop: v}) }` inside WHERE / AND / OR / NOT
+//!     subqueries.
+//!   - **`CREATE (n:T {prop: v})`** and `CREATE`-style multi-element paths.
+//!   - **`MERGE (n:T {prop: v})`** including the embedded `CREATE` shape.
 //!
 //! Deliberately *never rejects on an open schema* (these are legal, so they
 //! are warned about non-fatally instead — see below). `lock_schema()` promotes
@@ -968,6 +977,9 @@ fn validate_pattern_subquery_scope(
 }
 
 fn validate_query(query: &CypherQuery, graph: &DirGraph) -> Result<(), SchemaError> {
+    if !graph.schema_locked {
+        return Ok(());
+    }
     walk_query_patterns(query, &mut |site| match site {
         PatternSite::Read(pattern) => validate_pattern(pattern, graph),
         PatternSite::Write(pattern) => validate_create_pattern(pattern, graph),
@@ -1005,9 +1017,9 @@ enum PatternSite<'q> {
 /// step: `COUNT {}` subqueries and `EXISTS {}` in expression position (both
 /// reach patterns through [`Expression`] rather than [`Predicate`]), and
 /// update clauses inside `FOREACH`.
-fn walk_query_patterns<E>(
-    query: &CypherQuery,
-    visit: &mut impl FnMut(PatternSite<'_>) -> Result<(), E>,
+fn walk_query_patterns<'q, E>(
+    query: &'q CypherQuery,
+    visit: &mut impl FnMut(PatternSite<'q>) -> Result<(), E>,
 ) -> Result<(), E> {
     for clause in &query.clauses {
         walk_clause_patterns(clause, visit)?;
@@ -1015,9 +1027,9 @@ fn walk_query_patterns<E>(
     Ok(())
 }
 
-fn walk_clause_patterns<E>(
-    clause: &Clause,
-    visit: &mut impl FnMut(PatternSite<'_>) -> Result<(), E>,
+fn walk_clause_patterns<'q, E>(
+    clause: &'q Clause,
+    visit: &mut impl FnMut(PatternSite<'q>) -> Result<(), E>,
 ) -> Result<(), E> {
     match clause {
         Clause::Match(m) | Clause::OptionalMatch(m) => {
@@ -1054,9 +1066,9 @@ fn walk_clause_patterns<E>(
 }
 
 /// Descend a predicate to the `EXISTS { ... }` patterns nested inside it.
-fn walk_predicate_patterns<E>(
-    predicate: &Predicate,
-    visit: &mut impl FnMut(PatternSite<'_>) -> Result<(), E>,
+fn walk_predicate_patterns<'q, E>(
+    predicate: &'q Predicate,
+    visit: &mut impl FnMut(PatternSite<'q>) -> Result<(), E>,
 ) -> Result<(), E> {
     match predicate {
         Predicate::And(a, b) | Predicate::Or(a, b) | Predicate::Xor(a, b) => {
@@ -1084,7 +1096,7 @@ fn walk_predicate_patterns<E>(
 /// Infallible companion to [`walk_query_patterns`] for visitors that only
 /// collect — the warning path never rejects, so it should not have to spell
 /// out an error type it cannot produce.
-fn for_each_query_pattern(query: &CypherQuery, visit: &mut impl FnMut(PatternSite<'_>)) {
+fn for_each_query_pattern<'q>(query: &'q CypherQuery, visit: &mut impl FnMut(PatternSite<'q>)) {
     let outcome = walk_query_patterns(query, &mut |site| -> Result<(), Infallible> {
         visit(site);
         Ok(())
@@ -1296,7 +1308,9 @@ fn validate_label(label: &str, graph: &DirGraph) -> Result<(), SchemaError> {
 /// written down. A declared `to` that is a near miss of an existing property
 /// never gets here: the declaration refuses it as a typo.
 fn property_is_declared(node_type: &str, property: &str, graph: &DirGraph) -> bool {
-    if graph.temporal.names_node_bound(node_type, property) {
+    if graph.temporal.names_node_bound(node_type, property)
+        || graph.ontology.class_declares_property(node_type, property)
+    {
         return true;
     }
     let Some(schema) = graph.schema_definition.as_ref() else {
@@ -1391,6 +1405,7 @@ mod tests {
         g.set_schema(declared, SchemaInstall::Replace)
             .expect("schema installs on an empty graph");
 
+        g.schema_locked = true;
         for query in [
             "CREATE (n:Person {nickname: 'Al'})",
             "CREATE (n:Person {height: 1.8})",
@@ -1400,12 +1415,31 @@ mod tests {
             let q = parse_cypher(query).unwrap();
             assert!(
                 validate_schema(&q, &g).is_ok(),
-                "declared property rejected by the typo-guard: {query} -> {:?}",
+                "declared property rejected under lock: {query} -> {:?}",
                 validate_schema(&q, &g).unwrap_err().message
             );
         }
 
-        // The guard itself is unchanged for a property nobody declared.
+        // An ontology-declared property is also recognized under lock before
+        // any node has written it.
+        let ont = crate::graph::ontology::ontology_from_json(
+            r#"{"version":1,"classes":{"Person":{"property_types":{"callsign":"string"}}},"relationships":{}}"#,
+        )
+        .unwrap();
+        g.ontology = std::sync::Arc::new(ont);
+        for query in [
+            "CREATE (n:Person {callsign: 'A1'})",
+            "MATCH (n:Person {callsign: 'A1'}) RETURN n",
+        ] {
+            let q = parse_cypher(query).unwrap();
+            assert!(
+                validate_schema(&q, &g).is_ok(),
+                "ontology-declared property rejected under lock: {query} -> {:?}",
+                validate_schema(&q, &g).unwrap_err().message
+            );
+        }
+
+        // Under lock, an undeclared property is still rejected.
         let q = parse_cypher("CREATE (n:Person {nicknmae: 'Al'})").unwrap();
         let err = validate_schema(&q, &g).expect_err("undeclared property must still be rejected");
         assert!(
@@ -1420,15 +1454,30 @@ mod tests {
         validate_schema(query, graph).expect_err(label).message
     }
 
-    /// The typo-guard's exact reach, as CYPHER.md now states it: a `CREATE` or
-    /// `MERGE` node pattern is refused for an undeclared property on a type
-    /// whose shape is known, on an **open** schema; a type with no recorded
-    /// properties, an unlabelled pattern, and `SET` are all outside it.
+    /// Open schemas allow `CREATE` and `MERGE` to introduce new properties
+    /// (matching `SET`); `lock_schema()` rejects undeclared properties in
+    /// `CREATE` and `MERGE` patterns while leaving unknown types, untyped
+    /// nodes, and `SET` (checked at execution) outside `validate_schema`.
     #[test]
     fn the_create_typo_guard_covers_merge_and_stops_at_set() {
-        let g = graph_with_schema();
-        assert!(!g.schema_locked, "the guard is active on an open schema");
+        let mut g = graph_with_schema();
+        assert!(!g.schema_locked);
 
+        // Open schema: CREATE and MERGE introduce new properties freely.
+        for query in ["CREATE (n:Person {zzz: 1})", "MERGE (n:Person {zzz: 1})"] {
+            let q = parse_cypher(query).unwrap();
+            assert!(
+                validate_schema(&q, &g).is_ok(),
+                "open schema must accept {query}"
+            );
+            assert!(
+                collect_unknown_pattern_warnings(&q, &g).is_empty(),
+                "writes must not warn on open schema: {query}"
+            );
+        }
+
+        // Locked schema: CREATE and MERGE refuse undeclared properties.
+        g.schema_locked = true;
         for query in ["CREATE (n:Person {zzz: 1})", "MERGE (n:Person {zzz: 1})"] {
             let q = parse_cypher(query).unwrap();
             let err = refusal(&q, &g, query);
@@ -1444,7 +1493,7 @@ mod tests {
             "MERGE (n:Ghost {zzz: 1})",
             // No label: property validation needs a node type.
             "CREATE (n {zzz: 1})",
-            // `SET` is how a type grows a column, by design.
+            // `SET` is validated at execution time under lock.
             "MATCH (n:Person) SET n.zzz = 1",
         ] {
             let q = parse_cypher(query).unwrap();
@@ -1456,13 +1505,12 @@ mod tests {
         }
     }
 
-    /// A property that is *both* undeclared and null is the data-driven case,
-    /// not a typo: the row supplied a null key. The schema error stays primary
-    /// — the property really does not exist — but it must stop being the only
-    /// thing reported, because `MERGE` would have refused the null anyway.
+    /// Under a locked schema, a property that is *both* undeclared and null
+    /// names the null cause alongside the typo hint.
     #[test]
     fn an_undeclared_null_property_names_the_null_as_well_as_the_typo() {
-        let g = graph_with_schema();
+        let mut g = graph_with_schema();
+        g.schema_locked = true;
         for query in [
             "MERGE (n:Person {agee: null})",
             "CREATE (n:Person {agee: null})",
@@ -1608,9 +1656,15 @@ mod tests {
 
     #[test]
     fn rejects_unknown_property_in_pattern_literal() {
-        // The `{agee: 30}` form is unambiguous — validate.
-        let g = graph_with_schema();
+        let mut g = graph_with_schema();
         let q = parse_cypher("MATCH (n:Person {agee: 30}) RETURN n").unwrap();
+        // Open schema: warns non-fatally rather than rejecting.
+        assert!(validate_schema(&q, &g).is_ok());
+        let warnings = collect_unknown_pattern_warnings(&q, &g);
+        assert_eq!(warnings.len(), 1, "expected one warning, got: {warnings:?}");
+        assert!(warnings[0].contains("agee") && warnings[0].contains("age"));
+        // Locked schema: rejects with SchemaError.
+        g.schema_locked = true;
         let err = validate_schema(&q, &g).unwrap_err();
         assert_eq!(err.kind, SchemaErrorKind::UnknownProperty);
         assert!(err.message.contains("age"), "got: {}", err.message);
@@ -1657,8 +1711,11 @@ mod tests {
 
     #[test]
     fn rejects_unknown_property_on_multi_hop_pattern_literal() {
-        let g = graph_with_schema();
+        let mut g = graph_with_schema();
         let q = parse_cypher("MATCH (a:Person)-[:KNOWS]->(b:Person {agee: 30}) RETURN a").unwrap();
+        assert!(validate_schema(&q, &g).is_ok());
+        assert_eq!(collect_unknown_pattern_warnings(&q, &g).len(), 1);
+        g.schema_locked = true;
         let err = validate_schema(&q, &g).unwrap_err();
         assert_eq!(err.kind, SchemaErrorKind::UnknownProperty);
     }
@@ -1679,10 +1736,10 @@ mod tests {
 
     #[test]
     fn rejects_unknown_property_in_create_pattern_literal() {
-        // Without this pre-flight check `CREATE (:Person {ttle: 'x'})` silently
-        // stores a `ttle` property instead of `title`.
-        let g = graph_with_schema();
+        let mut g = graph_with_schema();
         let q = parse_cypher("CREATE (:Person {agee: 30})").unwrap();
+        assert!(validate_schema(&q, &g).is_ok());
+        g.schema_locked = true;
         let err = validate_schema(&q, &g).unwrap_err();
         assert_eq!(err.kind, SchemaErrorKind::UnknownProperty);
         assert!(err.message.contains("age"), "got: {}", err.message);
@@ -1697,18 +1754,22 @@ mod tests {
 
     #[test]
     fn rejects_unknown_property_in_create_multi_element_path() {
-        let g = graph_with_schema();
+        let mut g = graph_with_schema();
         let q =
             parse_cypher("CREATE (a:Person {age: 30})-[:KNOWS]->(b:Person {agee: 25}) RETURN a, b")
                 .unwrap();
+        assert!(validate_schema(&q, &g).is_ok());
+        g.schema_locked = true;
         let err = validate_schema(&q, &g).unwrap_err();
         assert_eq!(err.kind, SchemaErrorKind::UnknownProperty);
     }
 
     #[test]
     fn rejects_unknown_property_in_merge_pattern_literal() {
-        let g = graph_with_schema();
+        let mut g = graph_with_schema();
         let q = parse_cypher("MERGE (n:Person {agee: 30}) RETURN n").unwrap();
+        assert!(validate_schema(&q, &g).is_ok());
+        g.schema_locked = true;
         let err = validate_schema(&q, &g).unwrap_err();
         assert_eq!(err.kind, SchemaErrorKind::UnknownProperty);
     }
@@ -1746,11 +1807,12 @@ mod tests {
 
     #[test]
     fn validates_property_inside_call_subquery_body() {
-        // A pattern-literal typo inside a CALL { } body must be caught with
-        // the same "did you mean?" quality as a top-level pattern.
-        let g = graph_with_schema();
+        let mut g = graph_with_schema();
         let q = parse_cypher("CALL { MATCH (n:Person {agee: 1}) RETURN n.name AS nm } RETURN nm")
             .unwrap();
+        assert!(validate_schema(&q, &g).is_ok());
+        assert_eq!(collect_unknown_pattern_warnings(&q, &g).len(), 1);
+        g.schema_locked = true;
         let err = validate_schema(&q, &g).unwrap_err();
         assert_eq!(err.kind, SchemaErrorKind::UnknownProperty);
         assert!(err.message.contains("age"), "got: {}", err.message);
@@ -1784,13 +1846,14 @@ mod tests {
 
     #[test]
     fn validates_labeled_pattern_literal_inside_correlated_call_body() {
-        // A correlated body introducing a NEW labeled node with a property
-        // typo is caught, same as a top-level labeled pattern literal.
-        let g = graph_with_schema();
+        let mut g = graph_with_schema();
         let q = parse_cypher(
             "MATCH (p:Person) CALL { WITH p MATCH (p)-[:KNOWS]->(f:Person {agee: 1}) RETURN count(f) AS c } RETURN p.name, c",
         )
         .unwrap();
+        assert!(validate_schema(&q, &g).is_ok());
+        assert_eq!(collect_unknown_pattern_warnings(&q, &g).len(), 1);
+        g.schema_locked = true;
         let err = validate_schema(&q, &g).unwrap_err();
         assert_eq!(err.kind, SchemaErrorKind::UnknownProperty);
         assert!(err.message.contains("age"), "got: {}", err.message);
@@ -1877,11 +1940,14 @@ mod tests {
 
     #[test]
     fn validates_property_inside_exists_nested_pattern() {
-        let g = graph_with_schema();
+        let mut g = graph_with_schema();
         let q = parse_cypher(
             "MATCH (a:Person) WHERE EXISTS { MATCH (a)-[:KNOWS]->(b:Person {agee: 1}) } RETURN a",
         )
         .unwrap();
+        assert!(validate_schema(&q, &g).is_ok());
+        assert_eq!(collect_unknown_pattern_warnings(&q, &g).len(), 1);
+        g.schema_locked = true;
         let err = validate_schema(&q, &g).unwrap_err();
         assert_eq!(err.kind, SchemaErrorKind::UnknownProperty);
     }

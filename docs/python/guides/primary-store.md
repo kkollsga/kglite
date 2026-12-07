@@ -373,7 +373,7 @@ offending value, and is worth logging. The type and code are the contract.
 | | Default | To change |
 |---|---|---|
 | Crash safety | **On** (`"full"` — survives power loss) for in-memory and `mapped`; `disk` opens non-durable | `durable="normal"` to keep the log without the per-commit barrier, `durable="off"` to opt out entirely |
-| Schema | No schema, but a node type's property set is fixed by its first write (below) | `define_schema(...)` |
+| Schema | Open (schemaless) — new properties allowed on writes; unseen read properties warn | `lock_schema()` / `define_schema(...)` |
 | UNIQUE / NOT NULL / node key | Permissive — a type declaring none keeps the old behaviour | `unique` / `required` / `primary_key` in `define_schema` |
 | Freshness stamps | Off, so writes stay deterministic | `auto_timestamp: True` per type |
 
@@ -383,38 +383,32 @@ cost in more detail.
 
 ### The property set of a node type
 
-**"No schema" does not mean "any property".** The first write to a node type
-establishes that type's property set. A later `CREATE` naming a property outside
-it is refused:
+On an **open (unlocked) schema**, writes (`CREATE`, `MERGE`, `SET`, and
+`add_nodes`) can introduce new properties on an existing node type at any time,
+and reading an unseen property in `MATCH {prop: val}`, `WHERE`, or `RETURN`
+emits a non-fatal warning instead of aborting the query.
+
+Call **`lock_schema()`** when you want a strict typo guard on a known shape:
 
 ```python
 graph.cypher("CREATE (:Item {sku: 'A1'})")
+graph.lock_schema()
 graph.cypher("CREATE (:Item {sku: 'A2', colour: 'red'})")
 # kglite.SchemaError: Schema error: Unknown property 'colour' on Item.
 #   Valid properties: sku
 ```
 
-This is a **typo guard, not a schema**. `CREATE (:Item {sk: 'A3'})` is far more
-often a misspelling than a new field. Silently storing it produces a graph where
-half the rows answer a query and half do not. The guard fires whether or not
-`lock_schema()` was called, so `schema_locked` being `False` is not a reason to
-expect otherwise.
+Under a locked schema, four ways introduce a property cleanly before any node
+carries it:
 
-Four things widen the set. Any of them is the way to add a property deliberately:
-
-- **`SET`.** `MATCH (i:Item) SET i.colour = 'red'` is never refused, and the
-  property is part of the type afterwards. This is the shortest route when you
-  are adding a field to existing data.
 - **`define_schema`.** A property named in `required`, `optional`, `types`,
-  `unique` or `primary_key` is accepted by `CREATE` immediately, before any node
-  carries it. Declare the shape up front and the guard never gets in the way.
-- **A bulk load.** `add_nodes` with a new column widens the type, so a loader that
-  is the source of truth for the schema does not need a declaration.
-- **A fresh node type.** The set is per type, so `:ItemV2` starts over.
-
-The guard covers the node-creating patterns: `CREATE`, `INSERT`, and `MERGE`'s
-match/create pattern. Relationship properties are not guarded at all, and neither
-is a `SET` clause attached to a `MERGE`.
+  `unique` or `primary_key` is accepted immediately.
+- **`define_ontology`.** A property named in a class's `required_properties`,
+  `property_types` or `property_values` is accepted immediately.
+- **A bulk load.** `add_nodes` with a new column widens the type, so a loader
+  that is the source of truth for the schema does not need a declaration.
+- **`unlock_schema()`.** Temporarily unlock to widen the type through Cypher,
+  then re-lock.
 
 ## What KGLite does not do
 

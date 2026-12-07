@@ -63,6 +63,9 @@ fn match_var_labels<'q>(query: &'q CypherQuery, graph: &DirGraph) -> HashMap<&'q
 /// silently does nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AbsentSite {
+    /// Inline `{prop: val}` property filter inside a read pattern (`MATCH`,
+    /// `OPTIONAL MATCH`, `EXISTS`, `CALL {}`, `UNION`).
+    MatchPattern,
     Where,
     Filter,
     /// A null test that holds on every row: `IS NULL`, or `NOT … IS NOT
@@ -85,6 +88,7 @@ impl AbsentSite {
     /// done, because under a lock the query does not run at all.
     fn clause(self) -> &'static str {
         match self {
+            AbsentSite::MatchPattern => "MATCH",
             AbsentSite::Where | AbsentSite::WhereNullTest | AbsentSite::WherePart => "WHERE",
             AbsentSite::Filter | AbsentSite::FilterNullTest | AbsentSite::FilterPart => "FILTER",
             AbsentSite::Return => "RETURN",
@@ -113,6 +117,10 @@ impl AbsentSite {
 
     fn message(self, property: &str, label: &str, hint: &str) -> String {
         match self {
+            AbsentSite::MatchPattern => format!(
+                "MATCH pattern references property '{property}' which no {label} node has — \
+                 no {label} node matches.{hint}"
+            ),
             AbsentSite::Where => format!(
                 "WHERE references property '{property}' which no {label} node has — the \
                  comparison is null (always false), so this filters out every row.{hint}"
@@ -187,7 +195,7 @@ fn absent_property_findings<'q>(
     graph: &DirGraph,
     var_label: &HashMap<&'q str, &'q str>,
 ) -> Vec<AbsentProperty> {
-    if var_label.is_empty() {
+    if graph.node_type_metadata.is_empty() {
         return Vec::new();
     }
     let mut scan = AbsentPropertyScan {
@@ -201,6 +209,101 @@ fn absent_property_findings<'q>(
     };
     collect_written_properties(&query.clauses, &mut scan.written, &mut scan.written_any);
     scan.by_label = LabelWrites::of(query, var_label, &scan.written, &scan.written_any);
+
+    // Inline `{prop: val}` filters in read patterns (`MATCH`, `OPTIONAL MATCH`,
+    // `EXISTS`, `CALL {}`, `UNION`). Scanned before clause expressions so a
+    // query like `MATCH (r:Rating {year: 2026}) RETURN r.year` emits one
+    // warning rather than two.
+    let mut seen_pattern: HashSet<(&str, &str)> = HashSet::new();
+    for_each_query_pattern(query, &mut |site| {
+        let PatternSite::Read(pattern) = site else {
+            return;
+        };
+        for element in &pattern.elements {
+            let PatternElement::Node(np) = element else {
+                continue;
+            };
+            let Some(ref props) = np.properties else {
+                continue;
+            };
+            if np.alt_labels.is_none() {
+                let Some(ref node_type) = np.node_type else {
+                    continue;
+                };
+                for prop_name in props.keys() {
+                    if super::names_secondary_bound(&np.extra_labels, prop_name, graph)
+                        || scan.by_label.covers(node_type, prop_name)
+                        || !property_absent(graph, node_type, prop_name)
+                    {
+                        continue;
+                    }
+                    if let Some(var) = np.variable.as_deref() {
+                        if !scan.seen.insert((var, prop_name.as_str())) {
+                            continue;
+                        }
+                    } else if !seen_pattern.insert((node_type.as_str(), prop_name.as_str())) {
+                        continue;
+                    }
+                    let hint = graph
+                        .node_type_metadata
+                        .get(node_type.as_str())
+                        .map(|tp| {
+                            let candidates: Vec<&str> = tp.keys().map(|s| s.as_str()).collect();
+                            did_you_mean(prop_name, &candidates)
+                        })
+                        .unwrap_or_default();
+                    scan.out.push(AbsentProperty {
+                        site: AbsentSite::MatchPattern,
+                        property: prop_name.clone(),
+                        label: node_type.clone(),
+                        hint,
+                    });
+                }
+            } else {
+                let branches = np.label_alternatives();
+                let Some(primary) = np.node_type.as_deref() else {
+                    continue;
+                };
+                for prop_name in props.keys() {
+                    // Warn only when every alternation branch has observed
+                    // metadata and none of them carries `prop_name`.
+                    let all_absent = !branches.is_empty()
+                        && branches.iter().all(|t| {
+                            !scan.by_label.covers(t, prop_name)
+                                && property_absent(graph, t, prop_name)
+                        });
+                    if !all_absent {
+                        continue;
+                    }
+                    if let Some(var) = np.variable.as_deref() {
+                        if !scan.seen.insert((var, prop_name.as_str())) {
+                            continue;
+                        }
+                    } else if !seen_pattern.insert((primary, prop_name.as_str())) {
+                        continue;
+                    }
+                    let hint = graph
+                        .node_type_metadata
+                        .get(primary)
+                        .map(|tp| {
+                            let candidates: Vec<&str> = tp.keys().map(|s| s.as_str()).collect();
+                            did_you_mean(prop_name, &candidates)
+                        })
+                        .unwrap_or_default();
+                    scan.out.push(AbsentProperty {
+                        site: AbsentSite::MatchPattern,
+                        property: prop_name.clone(),
+                        label: primary.to_string(),
+                        hint,
+                    });
+                }
+            }
+        }
+    });
+
+    if var_label.is_empty() {
+        return scan.out;
+    }
     for clause in &query.clauses {
         match clause {
             Clause::Where(w) => scan.predicate(&w.predicate, AbsentSite::Where),

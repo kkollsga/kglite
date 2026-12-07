@@ -16,6 +16,7 @@ before upgrading.
 ### Fixed
 
 - **Auto-assigned node IDs no longer collide after delete, `vacuum()`, or sparse explicit IDs followed by reopen (#248).** `DirGraph::next_auto_id` is now persisted in file metadata whenever it exceeds `node_bound()`, and older files lacking the field seed their high-water mark lazily on the first auto-ID `CREATE` (zero cost on read-only opens). Reported by @cognite-fholm.
+- **Open-schema property patterns (`{prop: val}`) no longer raise `SchemaError` on unseen properties (#249).** On an unlocked schema, `MATCH` / `OPTIONAL MATCH` / `EXISTS` property patterns naming a property no node of that label carries yet now return no matches and emit a non-fatal warning (matching `WHERE` and `RETURN`), and `CREATE` / `MERGE` accept new properties (matching `SET`). Strict refusal of unknown properties in `{...}` patterns remains active under `lock_schema()`, which now also recognizes properties declared in `define_ontology()`. Reported by @cognite-fholm.
 
 ## [0.21.9] - 2026-12-02
 

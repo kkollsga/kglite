@@ -624,8 +624,6 @@ class TestAColumnWrittenOnlyAsNull:
     @pytest.mark.parametrize("writer", ["add_nodes", "cypher"])
     def test_a_typo_is_still_refused(self, writer, tmp_path):
         g = _null_column_graph("default", tmp_path, writer)
-        with pytest.raises(Exception, match="Unknown property 'einde'"):
-            g.cypher("CREATE (:Voorkomen {id: 'P9', einde: 1})")
         g.lock_schema()
         with pytest.raises(Exception, match="Unknown property 'einde'"):
             g.cypher("CREATE (:Voorkomen {id: 'P9', einde: 1})")

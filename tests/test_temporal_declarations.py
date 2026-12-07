@@ -226,6 +226,7 @@ class TestOpenEndedTypes:
 
     def test_a_typo_on_the_declared_label_is_still_refused(self, names):
         _declare(names, self.DECLARE)
+        names.lock_schema()
         with pytest.raises(kglite.KgError, match="Unknown property 'valid_too' on Name"):
             names.cypher("CREATE (:Name {id: 3, valid_from: date('1990-01-01'), valid_too: date('2000-01-01')})")
 
@@ -236,6 +237,7 @@ class TestOpenEndedTypes:
         g.cypher("UNWIND [1, 2] AS i CREATE (:Name {id: i, valid_from: date('2000-01-01')})")
         _declare(g, self.DECLARE)
         g.cypher("CALL db.temporal.undeclare({node: 'Name'})")
+        g.lock_schema()
         with pytest.raises(kglite.KgError, match="Unknown property 'valid_to' on Name"):
             g.cypher(self.CLOSED_VERSION)
 

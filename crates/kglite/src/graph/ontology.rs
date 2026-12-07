@@ -417,6 +417,23 @@ impl OntologyStore {
     /// targets, and the class cap. Graph-aware checks (abstract vs live
     /// primary types) live in `DirGraph::define_ontology`, which has the
     /// graph.
+    /// Whether `class` (or any declared ancestor of `class`) declares
+    /// `property` in `required_properties`, `property_types`, or
+    /// `property_values`.
+    pub(crate) fn class_declares_property(&self, class: &str, property: &str) -> bool {
+        if self.classes.is_empty() {
+            return false;
+        }
+        let declared_on = |name: &str| {
+            self.classes.get(name).is_some_and(|decl| {
+                decl.required_properties.iter().any(|p| p == property)
+                    || decl.property_types.contains_key(property)
+                    || decl.property_values.contains_key(property)
+            })
+        };
+        declared_on(class) || self.ancestors(class).iter().any(|a| declared_on(a))
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         if self.closed_labels && self.classes.is_empty() {
             return Err(

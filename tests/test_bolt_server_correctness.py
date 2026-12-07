@@ -156,12 +156,12 @@ def test_error_cypher_syntax(bolt_server):
 
 
 def test_error_validate_schema_unknown_property(bolt_server):
-    """validate_schema rejects unknown property in pattern literal.
+    """validate_schema rejects invalid variable scope on an open schema.
     BoltError::Protocol → Neo.ClientError.Request.Invalid → ClientError."""
     with neo4j.GraphDatabase.driver(bolt_server, auth=("neo4j", "password")) as driver:
         with driver.session() as session:
             with pytest.raises(neo4j.exceptions.ClientError):
-                session.run("MATCH (n:Person {ttle: 'Alice'}) RETURN n").consume()
+                session.run("MATCH (n:Person) RETURN missing_var").consume()
 
 
 def test_neo4j_scheme_uri_routing_works(bolt_server):

@@ -90,5 +90,9 @@ def test_divergent_explicit_copies_do_not_share_schema_plans():
 
     query = "MATCH (n:Item {original_only: true}) RETURN count(n) AS c"
     assert original.cypher(query).to_dicts()[0]["c"] == 1
+    res = copied.cypher(query)
+    assert res.to_dicts()[0]["c"] == 0
+    assert any("original_only" in w for w in res.warnings)
+    copied.lock_schema()
     with pytest.raises(kglite.SchemaError, match="original_only"):
         copied.cypher(query)

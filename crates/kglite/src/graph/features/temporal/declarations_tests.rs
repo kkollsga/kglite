@@ -522,12 +522,17 @@ fn an_open_ended_to_can_be_written_by_the_first_create() {
             "CREATE (:Name {id: 2, vf: date('1990-01-01'), vt: date('2000-01-01')})",
         )
         .unwrap_or_else(|e| panic!("locked={locked}: {e}"));
-        let typo = attempt(&mut g, "CREATE (:Name {id: 3, vtt: date('2000-01-01')})")
-            .expect_err("an undeclared property is still a typo");
-        assert!(
-            typo.contains("Unknown property 'vtt' on Name"),
-            "locked={locked}: {typo}"
-        );
+        if locked {
+            let typo = attempt(&mut g, "CREATE (:Name {id: 3, vtt: date('2000-01-01')})")
+                .expect_err("under lock, an undeclared property is refused");
+            assert!(
+                typo.contains("Unknown property 'vtt' on Name"),
+                "locked={locked}: {typo}"
+            );
+        } else {
+            attempt(&mut g, "CREATE (:Name {id: 3, vtt: date('2000-01-01')})")
+                .expect("open schema accepts new properties in CREATE");
+        }
     }
 }
 
@@ -616,11 +621,12 @@ fn undeclare_withdraws_the_bound_allowance() {
     let mut g = graph(&["CREATE (:Name {id: 1, vf: date('2000-01-01')})"]);
     declare(&mut g, &node("Name"), "vf", "vt", HalfOpen).unwrap();
     assert!(undeclare(&mut g, &node("Name")));
+    g.schema_locked = true;
     let refused = attempt(
         &mut g,
         "CREATE (:Name {id: 2, vf: date('1990-01-01'), vt: date('2000-01-01')})",
     )
-    .expect_err("with no declaration and no row carrying it, `vt` is unknown");
+    .expect_err("under lock, with no declaration and no row carrying it, `vt` is unknown");
     assert!(
         refused.contains("Unknown property 'vt' on Name"),
         "{refused}"

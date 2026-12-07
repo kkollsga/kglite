@@ -15,6 +15,7 @@ the field for programmatic and agent callers).
 from __future__ import annotations
 
 import pandas as pd
+import pytest
 
 import kglite
 
@@ -573,3 +574,40 @@ def test_typos_and_a_plain_channel_read_still_warn_and_lock_refuses_them():
         else:
             raise AssertionError(f"locked schema accepted {expr}")
     assert _pseudo_graph().cypher("MATCH (p:Profile) RETURN p.output AS v").to_dicts() == [{"v": None}]
+
+
+def test_property_pattern_on_unseen_property_matches_like_where():
+    """Regression #249: open-schema `{prop: val}` warns on MATCH and succeeds on MERGE/CREATE."""
+    g = kglite.KnowledgeGraph()
+    g.cypher("CREATE (:Rating {vessel: 'a'})")
+
+    res = g.cypher("MATCH (r:Rating {year: 2026}) RETURN r")
+    assert res.to_list() == []
+    assert any("'year' which no Rating node has" in w for w in res.warnings)
+
+    g.cypher("MERGE (r:Rating {vessel: 'b', year: 2026})")
+    assert g.cypher("MATCH (r:Rating {year: 2026}) RETURN r.vessel AS v").to_list() == [{"v": "b"}]
+
+    # Under lock_schema(), undeclared properties in `{...}` still raise SchemaError.
+    g.lock_schema()
+    with pytest.raises(kglite.SchemaError, match="Unknown property 'typo_col' on Rating"):
+        g.cypher("MATCH (r:Rating {typo_col: 1}) RETURN r")
+    with pytest.raises(kglite.SchemaError, match="Unknown property 'typo_col' on Rating"):
+        g.cypher("MERGE (r:Rating {vessel: 'c', typo_col: 1})")
+
+
+def test_locked_schema_accepts_ontology_declared_unwritten_property():
+    """Regression #249: ontology-declared properties count as known under lock_schema()."""
+    g = kglite.KnowledgeGraph()
+    g.cypher("CREATE (:Rating {vessel: 'a'})")
+    g.define_ontology(
+        {
+            "version": 1,
+            "classes": {"Rating": {"property_types": {"year": "int"}}},
+            "relationships": {},
+        }
+    )
+    g.lock_schema()
+    assert g.cypher("MATCH (r:Rating {year: 2026}) RETURN r").to_list() == []
+    g.cypher("MERGE (r:Rating {vessel: 'b', year: 2026})")
+    assert g.cypher("MATCH (r:Rating {year: 2026}) RETURN r.vessel AS v").to_list() == [{"v": "b"}]

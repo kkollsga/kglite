@@ -161,9 +161,10 @@ fn enforce_schema_lock(
         &graph.node_type_metadata,
         graph.schema_definition.as_ref(),
         &|property| {
-            crate::graph::features::temporal::declarations::node_names_bound(
-                graph, node_idx, property,
-            )
+            graph.ontology.class_declares_property(node_type, property)
+                || crate::graph::features::temporal::declarations::node_names_bound(
+                    graph, node_idx, property,
+                )
         },
     )?;
     if graph.property_type_for(node_type, property).is_none() {

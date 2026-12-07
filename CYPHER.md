@@ -100,14 +100,15 @@ scan (linear in node count). Keep these semantics in mind:
   writes and reads.
 - **`id` behaves like a key** for drivers that treat it as an ordinary property.
   See [`id` as a key](#id-as-a-key).
-- **Property typos are caught where the type's shape is known.** A `CREATE` or
-  `MERGE` node pattern naming a property no write to the type has named is
-  rejected with a `Valid properties: …` / "did you mean?" hint. This is a
-  deliberate typo-guard, active on an open schema.
-  - It applies only where KGLite knows the shape. A type with no recorded
-    properties yet, an unlabelled pattern, and relationship properties are all
-    skipped. `SET n.newprop = …` stores a new property by design, which is how a
-    type grows a column.
+- **Property typos are guarded under `lock_schema()` and warned on open schemas.**
+  - On an **open (unlocked) schema**, `CREATE`, `MERGE`, and `SET` may introduce
+    new properties on any node type freely. A `MATCH` / `OPTIONAL MATCH` /
+    `EXISTS` pattern literal naming a property no node of that label carries yet
+    returns no matches and emits a non-fatal warning (matching `WHERE` and
+    `RETURN`).
+  - Under **`lock_schema()`**, unknown labels and unknown property names in
+    `MATCH`, `CREATE`, `MERGE`, `SET`, `WHERE`, `RETURN`, `WITH`, and `ORDER BY`
+    raise `SchemaError` with a `Valid properties: …` / "did you mean?" hint.
   - A property a write named counts as known even when every value written so
     far was NULL. Examples are an `add_nodes` column that was empty throughout,
     and a `CREATE` / `UNWIND … CREATE` map entry that evaluated to NULL. A later
@@ -117,14 +118,12 @@ scan (linear in node count). Keep these semantics in mind:
     `coverage="0%"` until the first value types it. An `add_nodes` column with a
     dtype keeps that type.
   - A property the graph declares counts as known before any node carries it.
-    That covers a `define_schema()` field, and the `from` / `to` bound of a
-    [validity declaration](#validity-interval-declarations) on the label (on a
-    secondary label, for the nodes that carry it).
+    That covers a `define_schema()` field, a `define_ontology()` class property
+    (`required_properties`, `property_types`, `property_values`), and the
+    `from` / `to` bound of a [validity declaration](#validity-interval-declarations)
+    on the label (on a secondary label, for the nodes that carry it).
   - Once any node of a type carries a property, it is known on the whole type,
     whichever label declared it.
-  - `lock_schema()` extends the refusal to *reads* of a property no node of the
-    type has (`WHERE`, `RETURN`, `WITH`, `ORDER BY`) and to unknown labels. See
-    [Diagnostics](#diagnostics).
   - The bulk loaders (`add_nodes`/`add_connections`) deliberately bypass the
     lock. It gates the Cypher write path.
 
@@ -4594,12 +4593,12 @@ declared names still warn, because the all-null result is real. There is one
 exception: a bare `IS NULL` test on one (the `WHERE n.valid_to IS NULL`
 current-version idiom) is the expected answer and stays silent.
 
-**Under `lock_schema()` the two absent-property families above are errors, not
-warnings.** A locked schema is the opt-in "catch my typos" mechanism, and it
-already rejected `MATCH (p:Person {agee: 1})` and `MATCH (p:Persn)`. The same
-typo written as `WHERE p.agee = 1` or `RETURN p.agee` now raises `SchemaError`
-with the same "did you mean?" hint, rather than returning an empty result or a
-null column.
+**Under `lock_schema()` unknown labels and absent-property references are errors,
+not warnings.** A locked schema is the opt-in "catch my typos" mechanism:
+`MATCH (p:Persn)`, `MATCH (p:Person {agee: 1})`, `CREATE`/`MERGE` with an
+undeclared property, `WHERE p.agee = 1`, and `RETURN p.agee` all raise
+`SchemaError` with the same "did you mean?" hint rather than returning an empty
+result, a null column, or silently writing a typo'd field.
 
 The lock checks the positions these warnings come from, and no others:
 
