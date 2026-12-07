@@ -9,7 +9,6 @@
 
 use crate::graph::KnowledgeGraph;
 use pyo3::prelude::*;
-use std::cell::RefCell;
 use std::ops::{Deref, DerefMut};
 use std::time::Duration;
 
@@ -32,25 +31,20 @@ pub(crate) fn concurrent_access_pyerr() -> PyErr {
     )
 }
 
-thread_local! {
-    /// Borrows this thread holds right now: (cell address, exclusive).
-    static HELD: RefCell<Vec<(usize, bool)>> = const { RefCell::new(Vec::new()) };
-}
-
-/// Registers a borrow in [`HELD`] for as long as it lives.
+/// Registers a borrow in this thread's held-borrow stack for as long as it lives.
 struct HeldMark;
 
 impl HeldMark {
     fn enter(cell: usize, exclusive: bool) -> Self {
-        HELD.with(|h| h.borrow_mut().push((cell, exclusive)));
+        super::tls::with(|tls| tls.held.borrow_mut().push((cell, exclusive)));
         Self
     }
 }
 
 impl Drop for HeldMark {
     fn drop(&mut self) {
-        HELD.with(|h| {
-            h.borrow_mut().pop();
+        super::tls::try_with_if_init(|tls| {
+            tls.held.borrow_mut().pop();
         });
     }
 }
@@ -58,11 +52,13 @@ impl Drop for HeldMark {
 /// True when waiting for `cell` would wait on this thread itself: it already
 /// holds a borrow that conflicts with the one requested.
 fn this_thread_blocks(cell: usize, exclusive: bool) -> bool {
-    HELD.with(|h| {
-        h.borrow()
+    super::tls::try_with_if_init(|tls| {
+        tls.held
+            .borrow()
             .iter()
             .any(|&(c, held_exclusive)| c == cell && (exclusive || held_exclusive))
     })
+    .unwrap_or(false)
 }
 
 /// Retry `attempt` until it yields, sleeping with the GIL released between

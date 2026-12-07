@@ -24,15 +24,18 @@ pub(crate) fn warn_on_duplicate_ids(node_type: &str, entry_count: usize, unique_
          only one node per id. ids must be unique: MERGE on the id alone, or dedupe the \
          input."
     );
-    let collected = STATEMENT_ID_WARNINGS.with(|slot| match slot.borrow_mut().as_mut() {
-        Some(warnings) => {
-            if !warnings.iter().any(|(_, seen)| *seen == message) {
-                warnings.push((node_type.to_string(), message.clone()));
+    let collected = crate::graph::tls::try_with_if_init(|tls| {
+        match tls.statement_id_warnings.borrow_mut().as_mut() {
+            Some(warnings) => {
+                if !warnings.iter().any(|(_, seen)| *seen == message) {
+                    warnings.push((node_type.to_string(), message.clone()));
+                }
+                true
             }
-            true
+            None => false,
         }
-        None => false,
-    });
+    })
+    .unwrap_or(false);
     if collected {
         return;
     }
@@ -42,13 +45,6 @@ pub(crate) fn warn_on_duplicate_ids(node_type: &str, entry_count: usize, unique_
     } else if seen == 5 {
         eprintln!("warning: further duplicate-id warnings suppressed.");
     }
-}
-
-thread_local! {
-    /// The duplicate-id warnings of the statement running on this thread, or
-    /// `None` outside [`collect_id_warnings`].
-    static STATEMENT_ID_WARNINGS: std::cell::RefCell<Option<Vec<(String, String)>>> =
-        const { std::cell::RefCell::new(None) };
 }
 
 /// Run `f` as one statement, returning the duplicate-id warnings raised on
@@ -69,12 +65,21 @@ pub(crate) fn collect_id_warnings_by_type<R>(f: impl FnOnce() -> R) -> (R, Vec<(
     impl Drop for Restore {
         fn drop(&mut self) {
             let outer = self.0.take();
-            STATEMENT_ID_WARNINGS.with(|slot| *slot.borrow_mut() = outer);
+            crate::graph::tls::try_with_if_init(|tls| {
+                *tls.statement_id_warnings.borrow_mut() = outer;
+            });
         }
     }
-    let restore = Restore(STATEMENT_ID_WARNINGS.with(|slot| slot.borrow_mut().replace(Vec::new())));
+    let restore = Restore(crate::graph::tls::with(|tls| {
+        tls.statement_id_warnings.borrow_mut().replace(Vec::new())
+    }));
     let result = f();
-    let collected = STATEMENT_ID_WARNINGS.with(|slot| slot.borrow_mut().take().unwrap_or_default());
+    let collected = crate::graph::tls::with(|tls| {
+        tls.statement_id_warnings
+            .borrow_mut()
+            .take()
+            .unwrap_or_default()
+    });
     drop(restore);
     (result, collected)
 }
@@ -84,7 +89,8 @@ mod tests {
     use super::*;
 
     fn outside_any_statement() -> bool {
-        STATEMENT_ID_WARNINGS.with(|slot| slot.borrow().is_none())
+        crate::graph::tls::try_with_if_init(|tls| tls.statement_id_warnings.borrow().is_none())
+            .unwrap_or(true)
     }
 
     /// A statement's duplicate-id warnings are its own: a nested statement

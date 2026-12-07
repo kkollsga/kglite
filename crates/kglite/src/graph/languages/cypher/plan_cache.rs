@@ -290,13 +290,6 @@ fn cheap_value(h: u64, value: &crate::datatypes::Value) -> Option<u64> {
 
 const SIGHTINGS: usize = 4096;
 
-thread_local! {
-    /// Per-thread, so recording a sighting writes no cache line another thread
-    /// reads: a shared table measured 10% slower at four threads on a workload
-    /// that never repeats a value.
-    static SEEN: std::cell::RefCell<Vec<u64>> = const { std::cell::RefCell::new(Vec::new()) };
-}
-
 /// For a call that bound parameters: `Some(true)` the first time this thread prepares this exact
 /// `(scope, query, parameter values)` (and records it),
 /// `Some(false)` on any later time, `None` when the parameters cannot be part
@@ -332,7 +325,8 @@ pub(crate) fn first_sighting(
         bound = bound.wrapping_add(cheap_value(mix_bytes(0, name.as_bytes()), value)?);
     }
     let id = mix(id, bound) | 1;
-    Some(SEEN.with_borrow_mut(|table| {
+    Some(crate::graph::tls::with(|tls| {
+        let mut table = tls.plan_seen.borrow_mut();
         if table.is_empty() {
             table.resize(SIGHTINGS, 0);
         }

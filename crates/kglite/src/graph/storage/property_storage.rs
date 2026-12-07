@@ -61,7 +61,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::datatypes::values::Value;
 use crate::graph::core::filtering::str_values_equal;
-use crate::graph::storage::interner::{InternedKey, StringInterner, STRIP_PROPERTIES};
+use crate::graph::storage::interner::{strip_properties_active, InternedKey, StringInterner};
 use crate::graph::storage::StrField;
 
 /// A node's columnar row — **identity only**.
@@ -314,7 +314,7 @@ impl Serialize for PropertyStorage {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
         // v3 topology mode: serialize empty map to strip node properties
-        if STRIP_PROPERTIES.with(|cell| cell.get()) {
+        if strip_properties_active() {
             return serializer.serialize_map(Some(0))?.end();
         }
         match self {
@@ -326,7 +326,7 @@ impl Serialize for PropertyStorage {
                 // reaching here *without* that guard set would silently drop a
                 // node's whole property set into the file.
                 debug_assert!(
-                    STRIP_PROPERTIES.with(|cell| cell.get()),
+                    strip_properties_active(),
                     "serializing a columnar node without STRIP_PROPERTIES would write \
                      an empty property map: the save path must persist the type's \
                      ColumnStore separately (see io/file.rs) or convert first"

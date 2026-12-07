@@ -13,7 +13,6 @@
 
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use std::cell::Cell;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
@@ -97,8 +96,9 @@ impl Hash for InternedKey {
 /// to be set before the top-level serialize call.
 impl Serialize for InternedKey {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        SERIALIZE_INTERNER.with(|cell| {
-            let ptr = cell
+        crate::graph::tls::with(|tls| {
+            let ptr = tls
+                .serialize_interner
                 .get()
                 .expect("BUG: SERIALIZE_INTERNER not set during InternedKey serialization");
             // SAFETY: ptr is set by SerdeInternerGuard which ensures the reference
@@ -133,8 +133,8 @@ impl<'de> Deserialize<'de> for InternedKey {
             /// Fast path: hash borrowed &str directly, no String allocation.
             fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
                 let key = InternedKey::from_str(v);
-                DESERIALIZE_INTERNER.with(|cell| -> Result<(), E> {
-                    if let Some(ptr) = cell.get() {
+                crate::graph::tls::with(|tls| -> Result<(), E> {
+                    if let Some(ptr) = tls.deserialize_interner.get() {
                         // SAFETY: ptr is set by SerdeInternerGuard which
                         // ensures the &mut reference outlives the
                         // deserialize call (the guard lives on the
@@ -351,11 +351,10 @@ mod tests {
 
 // ─── Thread-local serde support ───────────────────────────────────────────────
 
-thread_local! {
-    static SERIALIZE_INTERNER: Cell<Option<*const StringInterner>> = const { Cell::new(None) };
-    static DESERIALIZE_INTERNER: Cell<Option<*mut StringInterner>> = const { Cell::new(None) };
-    /// When true, PropertyStorage::Serialize emits an empty map (v3 topology mode).
-    pub(crate) static STRIP_PROPERTIES: Cell<bool> = const { Cell::new(false) };
+/// Whether `PropertyStorage::Serialize` should emit empty maps (v3 topology mode).
+#[inline]
+pub(crate) fn strip_properties_active() -> bool {
+    crate::graph::tls::try_with_if_init(|tls| tls.strip_properties.get()).unwrap_or(false)
 }
 
 /// RAII guard that sets the thread-local interner for serialization.
@@ -366,7 +365,10 @@ pub(crate) struct SerdeSerializeGuard<'a> {
 
 impl<'a> SerdeSerializeGuard<'a> {
     pub fn new(interner: &'a StringInterner) -> Self {
-        SERIALIZE_INTERNER.with(|cell| cell.set(Some(interner as *const StringInterner)));
+        crate::graph::tls::with(|tls| {
+            tls.serialize_interner
+                .set(Some(interner as *const StringInterner));
+        });
         SerdeSerializeGuard {
             _phantom: std::marker::PhantomData,
         }
@@ -375,7 +377,7 @@ impl<'a> SerdeSerializeGuard<'a> {
 
 impl Drop for SerdeSerializeGuard<'_> {
     fn drop(&mut self) {
-        SERIALIZE_INTERNER.with(|cell| cell.set(None));
+        crate::graph::tls::try_with_if_init(|tls| tls.serialize_interner.set(None));
     }
 }
 
@@ -386,7 +388,10 @@ pub(crate) struct SerdeDeserializeGuard<'a> {
 
 impl<'a> SerdeDeserializeGuard<'a> {
     pub fn new(interner: &'a mut StringInterner) -> Self {
-        DESERIALIZE_INTERNER.with(|cell| cell.set(Some(interner as *mut StringInterner)));
+        crate::graph::tls::with(|tls| {
+            tls.deserialize_interner
+                .set(Some(interner as *mut StringInterner));
+        });
         SerdeDeserializeGuard {
             _phantom: std::marker::PhantomData,
         }
@@ -395,7 +400,7 @@ impl<'a> SerdeDeserializeGuard<'a> {
 
 impl Drop for SerdeDeserializeGuard<'_> {
     fn drop(&mut self) {
-        DESERIALIZE_INTERNER.with(|cell| cell.set(None));
+        crate::graph::tls::try_with_if_init(|tls| tls.deserialize_interner.set(None));
     }
 }
 
@@ -405,13 +410,13 @@ pub(crate) struct StripPropertiesGuard;
 
 impl StripPropertiesGuard {
     pub fn new() -> Self {
-        STRIP_PROPERTIES.with(|cell| cell.set(true));
+        crate::graph::tls::with(|tls| tls.strip_properties.set(true));
         StripPropertiesGuard
     }
 }
 
 impl Drop for StripPropertiesGuard {
     fn drop(&mut self) {
-        STRIP_PROPERTIES.with(|cell| cell.set(false));
+        crate::graph::tls::try_with_if_init(|tls| tls.strip_properties.set(false));
     }
 }

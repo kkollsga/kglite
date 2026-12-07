@@ -17,7 +17,8 @@ before upgrading.
 
 ### Changed
 
-- **Breaking (Rust API):** `kglite::api::RelationshipDecl::{domain, range}` changed from `Option<String>` to `Option<kglite::api::EndpointSpec>`.
+- **Breaking (Rust API):** `kglite::api::RelationshipDecl::{domain, range}` changed from `Option<String>` to `Option<kglite::api::EndpointSpec>`, and `kglite::api::ClassDecl` gained `applies_to: LabelScope`.
+- **Upgraded `geo` from `0.33` to `0.34` (with `multithreading` kept) and consolidated per-thread TLS state (#253).** Consolidating the engine's and Python binding's heap-backed `thread_local!` slots into a single lazily-boxed per-thread struct reclaims ~300 bytes of Linux `PT_TLS`, giving the `abi3` and `abi3t` wheels headroom for `geo 0.34` (`i_overlay 9` / `i_key_sort 0.12`) and eliminating `rstar 0.12` / `heapless 0.8.0` from all compiled dependency trees. Reported by @cognite-fholm.
 
 ### Fixed
 

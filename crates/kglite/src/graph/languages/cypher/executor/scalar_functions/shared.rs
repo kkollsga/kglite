@@ -178,12 +178,12 @@ pub(super) fn parse_iso_datetime(s: &str) -> Option<ParsedIsoDateTime> {
 /// within a tight per-row loop. The counter splat ensures parallel
 /// rayon workers don't collide on the same nanosecond.
 pub(super) fn next_random_u64() -> u64 {
-    use std::cell::Cell;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::SystemTime;
     static THREAD_COUNTER: AtomicU64 = AtomicU64::new(0);
-    thread_local! {
-        static XORSHIFT_STATE: Cell<u64> = {
+    crate::graph::tls::with(|tls| {
+        let mut x = tls.xorshift.get();
+        if x == 0 {
             let nanos = SystemTime::now()
                 .duration_since(SystemTime::UNIX_EPOCH)
                 .unwrap_or_default()
@@ -197,15 +197,12 @@ pub(super) fn next_random_u64() -> u64 {
             seed ^= seed >> 27;
             seed = seed.wrapping_mul(0x94D0_49BB_1331_11EB);
             seed ^= seed >> 31;
-            Cell::new(seed | 1)
-        };
-    }
-    XORSHIFT_STATE.with(|state| {
-        let mut x = state.get();
+            x = seed | 1;
+        }
         x ^= x << 13;
         x ^= x >> 7;
         x ^= x << 17;
-        state.set(x);
+        tls.xorshift.set(x);
         x
     })
 }

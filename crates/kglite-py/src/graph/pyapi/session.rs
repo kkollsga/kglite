@@ -84,39 +84,39 @@ pub struct Session {
     pub(super) durable: Option<Arc<super::session_durable::DurableHandle>>,
 }
 
-thread_local! {
-    static CALLBACK_WRITES: std::cell::RefCell<std::collections::HashSet<usize>> =
-        std::cell::RefCell::new(std::collections::HashSet::new());
-}
-
 /// A callback may read committed state but cannot wait on its own writer lock.
 struct CallbackWriteGuard(usize);
 
 impl CallbackWriteGuard {
     fn enter(session: &Session, callback_capable: bool) -> PyResult<Option<Self>> {
         let key = std::ptr::from_ref(session) as usize;
-        CALLBACK_WRITES.with(|active| {
-            let mut active = active.borrow_mut();
-            if active.contains(&key) {
-                return Err(crate::error_py::kg_to_pyerr(KgError::Argument(
-                    "An embedding callback cannot re-enter writes on the same Session; \
-                     read its committed snapshot instead."
-                        .to_string(),
-                )));
-            }
-            if callback_capable {
-                active.insert(key);
-                Ok(Some(Self(key)))
-            } else {
-                Ok(None)
-            }
-        })
+        if super::tls::try_with_if_init(|tls| tls.callback_writes.borrow().contains(&key))
+            .unwrap_or(false)
+        {
+            return Err(crate::error_py::kg_to_pyerr(KgError::Argument(
+                "An embedding callback cannot re-enter writes on the same Session; \
+                 read its committed snapshot instead."
+                    .to_string(),
+            )));
+        }
+        if callback_capable {
+            super::tls::with(|tls| tls.callback_writes.borrow_mut().push(key));
+            Ok(Some(Self(key)))
+        } else {
+            Ok(None)
+        }
     }
 }
 
 impl Drop for CallbackWriteGuard {
     fn drop(&mut self) {
-        CALLBACK_WRITES.with(|active| active.borrow_mut().remove(&self.0));
+        let key = self.0;
+        super::tls::try_with_if_init(|tls| {
+            let mut active = tls.callback_writes.borrow_mut();
+            if let Some(pos) = active.iter().rposition(|&k| k == key) {
+                active.swap_remove(pos);
+            }
+        });
     }
 }
 

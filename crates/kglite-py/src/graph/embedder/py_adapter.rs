@@ -60,30 +60,28 @@ impl PyEmbedderAdapter {
     }
 }
 
-thread_local! {
-    static IN_CALLBACK: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-}
-
 /// True while this thread runs Python embedder code. Such a callback executes
 /// inside the graph operation that invoked it, which still holds the graph's
 /// borrow, so a callback that touches that graph must be refused rather than
 /// made to wait on a release only it could trigger.
 pub(crate) fn in_embedder_callback() -> bool {
-    IN_CALLBACK.with(|c| c.get() > 0)
+    crate::graph::pyapi::tls::try_with_if_init(|tls| tls.in_callback.get() > 0).unwrap_or(false)
 }
 
 struct CallbackScope;
 
 impl CallbackScope {
     fn enter() -> Self {
-        IN_CALLBACK.with(|c| c.set(c.get() + 1));
+        crate::graph::pyapi::tls::with(|tls| tls.in_callback.set(tls.in_callback.get() + 1));
         Self
     }
 }
 
 impl Drop for CallbackScope {
     fn drop(&mut self) {
-        IN_CALLBACK.with(|c| c.set(c.get() - 1));
+        crate::graph::pyapi::tls::try_with_if_init(|tls| {
+            tls.in_callback.set(tls.in_callback.get() - 1);
+        });
     }
 }
 

@@ -32,13 +32,6 @@ pub(super) fn vivify_endpoints(
     Ok((by_type.iter().map(|(_, count)| count).sum(), advisories))
 }
 
-thread_local! {
-    /// Labels a running build will declare valid-time on once its rows are in,
-    /// so a stub vivified before that point is already known to be on one.
-    static PENDING_DECLARED: std::cell::RefCell<Vec<String>> =
-        const { std::cell::RefCell::new(Vec::new()) };
-}
-
 /// Run `f` with `labels` counted as declared by [`stub_advisory`]. A blueprint
 /// build declares after its edges load, so the graph cannot yet say which
 /// labels are versioned; the build's specs can.
@@ -48,10 +41,14 @@ pub(crate) fn with_pending_declared_labels<R>(labels: Vec<String>, f: impl FnOnc
     impl Drop for Restore {
         fn drop(&mut self) {
             let outer = std::mem::take(&mut self.0);
-            PENDING_DECLARED.with(|slot| *slot.borrow_mut() = outer);
+            crate::graph::tls::try_with_if_init(|tls| {
+                *tls.pending_declared.borrow_mut() = outer;
+            });
         }
     }
-    let _restore = Restore(PENDING_DECLARED.with(|slot| slot.replace(labels)));
+    let _restore = Restore(crate::graph::tls::with(|tls| {
+        tls.pending_declared.replace(labels)
+    }));
     f()
 }
 
@@ -67,7 +64,10 @@ fn stub_advisory(
     count: usize,
 ) -> Diagnostic {
     let declared = crate::graph::features::temporal::node_config(graph, node_type).is_some()
-        || PENDING_DECLARED.with(|slot| slot.borrow().iter().any(|l| l == node_type));
+        || crate::graph::tls::try_with_if_init(|tls| {
+            tls.pending_declared.borrow().iter().any(|l| l == node_type)
+        })
+        .unwrap_or(false);
     if declared {
         Diagnostic::new(
             DiagnosticGroup::Stubs,

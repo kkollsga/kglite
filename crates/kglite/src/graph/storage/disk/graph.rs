@@ -2116,24 +2116,15 @@ pub(crate) fn disk_clones_made() -> usize {
     DISK_CLONES.with(|count| count.get())
 }
 
-thread_local! {
-    /// A clone [`DiskGraph::park_clone`] made, held for the `Clone::clone` that
-    /// `#[derive(Clone)]` on `DirGraph` is about to ask of the same graph.
-    /// Boxed: a `DiskGraph` held inline would make this static thread-local
-    /// block hundreds of bytes, and a shared library whose static TLS outgrows
-    /// the loader's reserve fails to import ("cannot allocate memory in static
-    /// TLS block").
-    static PARKED_CLONE: std::cell::RefCell<Option<(*const DiskGraph, Box<DiskGraph>)>> =
-        const { std::cell::RefCell::new(None) };
-}
-
 /// Clears the parked clone when dropped, so one nobody asked for never answers
 /// a later, unrelated `clone`.
 pub(crate) struct ParkedClone;
 
 impl Drop for ParkedClone {
     fn drop(&mut self) {
-        PARKED_CLONE.with(|slot| slot.borrow_mut().take());
+        crate::graph::tls::try_with_if_init(|tls| {
+            tls.parked_clone.borrow_mut().take();
+        });
     }
 }
 
@@ -2145,15 +2136,16 @@ impl Clone for DiskGraph {
     /// with [`DiskGraph::try_clone`], park it, and let the derive's call land
     /// on it, so the clone is made once and its failure is an error.
     fn clone(&self) -> Self {
-        let parked = PARKED_CLONE.with(|slot| {
-            let mut slot = slot.borrow_mut();
+        let parked = crate::graph::tls::try_with_if_init(|tls| {
+            let mut slot = tls.parked_clone.borrow_mut();
             match slot.as_ref() {
                 Some((origin, _)) if std::ptr::eq(*origin, self) => {
                     slot.take().map(|(_, clone)| *clone)
                 }
                 _ => None,
             }
-        });
+        })
+        .flatten();
         parked.unwrap_or_else(|| {
             self.try_clone()
                 .unwrap_or_else(|error| panic!("failed to clone the disk graph: {error}"))
@@ -2165,8 +2157,9 @@ impl DiskGraph {
     /// Hold `clone` (made by [`Self::try_clone`]) as the answer to the next
     /// `Clone::clone` of `self` on this thread, until the guard drops.
     pub(crate) fn park_clone(&self, clone: DiskGraph) -> ParkedClone {
-        PARKED_CLONE
-            .with(|slot| *slot.borrow_mut() = Some((self as *const DiskGraph, Box::new(clone))));
+        crate::graph::tls::with(|tls| {
+            *tls.parked_clone.borrow_mut() = Some((self as *const DiskGraph, Box::new(clone)));
+        });
         ParkedClone
     }
 

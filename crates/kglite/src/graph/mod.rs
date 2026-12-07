@@ -53,6 +53,7 @@ pub mod tables;
 mod test_scope;
 pub mod text_indexes;
 pub(crate) mod text_scan;
+pub(crate) mod tls;
 pub mod value_type;
 pub mod vector_buf;
 pub mod wal;

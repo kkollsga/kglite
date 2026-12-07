@@ -267,15 +267,15 @@ fn compile_anchored(pattern: &str) -> Result<Arc<Regex>, regex::Error> {
 /// not this one.
 const LOCAL_CAPACITY: usize = 8;
 
-thread_local! {
-    static LOCAL_ANCHORED: std::cell::RefCell<Vec<(String, Regex)>> =
-        const { std::cell::RefCell::new(Vec::new()) };
-}
-
 /// Populate the per-thread front cache for `pattern` if it is not already
 /// there.
 fn ensure_local(pattern: &str) -> Result<(), regex::Error> {
-    if LOCAL_ANCHORED.with(|local| local.borrow().iter().any(|(cached, _)| cached == pattern)) {
+    if crate::graph::tls::with(|tls| {
+        tls.regex_local
+            .borrow()
+            .iter()
+            .any(|(cached, _)| cached == pattern)
+    }) {
         return Ok(());
     }
     // Cloned, deliberately: a `Regex` carries an internal pool of scratch
@@ -285,8 +285,8 @@ fn ensure_local(pattern: &str) -> Result<(), regex::Error> {
     // note above. The clone happens once per thread per pattern; the shared
     // cache still does the compiling.
     let compiled = compile_anchored(pattern)?;
-    LOCAL_ANCHORED.with(|local| {
-        let mut local = local.borrow_mut();
+    crate::graph::tls::with(|tls| {
+        let mut local = tls.regex_local.borrow_mut();
         if local.len() >= LOCAL_CAPACITY {
             local.remove(0);
         }
@@ -320,8 +320,8 @@ pub fn with_compiled_anchored<R>(
     f: impl FnOnce(&Regex) -> R,
 ) -> Result<R, regex::Error> {
     ensure_local(pattern)?;
-    Ok(LOCAL_ANCHORED.with(|local| {
-        let local = local.borrow();
+    Ok(crate::graph::tls::with(|tls| {
+        let local = tls.regex_local.borrow();
         let compiled = local
             .iter()
             .find(|(cached, _)| cached == pattern)

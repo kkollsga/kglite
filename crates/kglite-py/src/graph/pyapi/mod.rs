@@ -33,5 +33,6 @@ pub mod skills;
 pub mod spatial;
 pub mod tables;
 pub mod timeseries;
+pub(crate) mod tls;
 pub mod transaction;
 pub mod vector;

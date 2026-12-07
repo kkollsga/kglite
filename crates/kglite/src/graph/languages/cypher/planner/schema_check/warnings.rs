@@ -14,7 +14,6 @@ use crate::datatypes::values::Value;
 use crate::graph::core::pattern_matching::{EdgeDirection, NodePattern, Pattern, PatternElement};
 use crate::graph::mutation::validation::did_you_mean;
 use crate::graph::schema::{DirGraph, InternedKey};
-use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -1237,22 +1236,21 @@ const SINK_SILENT: u8 = 1;
 /// its own thread with [`with_query_warning_sink`] without changing peers.
 static SINK: AtomicU8 = AtomicU8::new(SINK_STDERR);
 
-thread_local! {
-    static SCOPED_SINK: Cell<Option<QueryWarningSink>> = const { Cell::new(None) };
-}
-
 struct ScopedSinkRestore(Option<QueryWarningSink>);
 
 impl Drop for ScopedSinkRestore {
     fn drop(&mut self) {
-        SCOPED_SINK.set(self.0);
+        let prev = self.0;
+        crate::graph::tls::try_with_if_init(|tls| tls.scoped_sink.set(prev));
     }
 }
 
 /// Run one synchronous operation with a warning-echo policy local to this
 /// thread. Nested scopes and unwinding restore the preceding policy.
 pub fn with_query_warning_sink<R>(sink: QueryWarningSink, operation: impl FnOnce() -> R) -> R {
-    let restore = ScopedSinkRestore(SCOPED_SINK.replace(Some(sink)));
+    let restore = ScopedSinkRestore(crate::graph::tls::with(|tls| {
+        tls.scoped_sink.replace(Some(sink))
+    }));
     let result = operation();
     drop(restore);
     result
@@ -1272,7 +1270,7 @@ pub fn set_query_warning_sink(sink: QueryWarningSink) {
 
 /// The effective sink for this thread: scoped override, then global default.
 pub fn query_warning_sink() -> QueryWarningSink {
-    if let Some(sink) = SCOPED_SINK.get() {
+    if let Some(sink) = crate::graph::tls::try_with_if_init(|tls| tls.scoped_sink.get()).flatten() {
         return sink;
     }
     match SINK.load(Ordering::Relaxed) {
