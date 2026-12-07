@@ -416,7 +416,6 @@ fn check_rows(
     check: DeclaredCheck,
     yield_items: &[YieldItem],
 ) -> Result<CheckOutcome, String> {
-    let store = &graph.ontology;
     match check {
         DeclaredCheck::Domain | DeclaredCheck::Range => {
             let check_source = check == DeclaredCheck::Domain;
@@ -443,69 +442,7 @@ fn check_rows(
                 pairs, &src_var, &tgt_var,
             )))
         }
-        DeclaredCheck::Required => {
-            let Some(domain) = decl.domain.as_ref() else {
-                return Ok(CheckOutcome::plain(Vec::new()));
-            };
-            let node_var = require_node_yield(yield_items, "missing_required_edge", "node")?;
-            let mut rows = Vec::new();
-            let primary_types = accepted_types_all(store, domain.as_slice());
-            let mut seen_primary: FxHashSet<NodeIndex> = FxHashSet::default();
-            let secondary = secondary_nodes_for_endpoints(graph, domain.as_slice());
-            for node_type in &primary_types {
-                if !live(graph, node_type) {
-                    continue;
-                }
-                if !secondary.is_empty() {
-                    if let Ok(nodes) = type_indices(graph, node_type) {
-                        seen_primary.extend(nodes.iter());
-                    }
-                }
-                rows.extend(missing_required_edge_for_type(
-                    graph, node_type, rel, &node_var,
-                )?);
-            }
-            if !secondary.is_empty() {
-                let edge_key = InternedKey::from_str(rel);
-                for nidx in secondary {
-                    if seen_primary.contains(&nidx) {
-                        continue;
-                    }
-                    let has_edge = graph
-                        .graph
-                        .edges_directed(nidx, petgraph::Direction::Outgoing)
-                        .any(|er| er.connection_type() == edge_key);
-                    if !has_edge {
-                        let mut row = ResultRow::new();
-                        row.node_bindings.insert(node_var.clone(), nidx);
-                        rows.push(row);
-                    }
-                }
-            }
-            let exempt = rows
-                .iter()
-                .map(|row| {
-                    !decl.exempt_classes("required").is_empty()
-                        && row.node_bindings.get(&node_var).is_some_and(|idx| {
-                            graph.graph.node_view(*idx).is_some_and(|n| {
-                                predicates::source_exempt(
-                                    store,
-                                    decl,
-                                    "required",
-                                    n.node_type_str(&graph.interner),
-                                    |label| has_secondary_label(graph, *idx, label),
-                                )
-                            })
-                        })
-                })
-                .collect::<Vec<bool>>();
-            let properties = vec![Vec::new(); rows.len()];
-            Ok(CheckOutcome {
-                rows,
-                exempt,
-                properties,
-            })
-        }
+        DeclaredCheck::Required => check_required_rows(graph, rel, decl, yield_items),
         DeclaredCheck::Distinct => {
             let src_var = require_node_yield(yield_items, "ontology_audit", "source")?;
             let tgt_var = require_node_yield(yield_items, "ontology_audit", "target")?;
@@ -535,62 +472,7 @@ fn check_rows(
                 properties,
             })
         }
-        DeclaredCheck::Cardinality => {
-            let Some(domain) = decl.domain.as_ref() else {
-                return Ok(CheckOutcome::plain(Vec::new()));
-            };
-            let card = decl.cardinality.expect("gated on presence");
-            let mut rows = Vec::new();
-            let primary_types = accepted_types_all(store, domain.as_slice());
-            let secondary = secondary_nodes_for_endpoints(graph, domain.as_slice());
-            let mut seen_primary: FxHashSet<NodeIndex> = FxHashSet::default();
-            for node_type in &primary_types {
-                if !live(graph, node_type) {
-                    continue;
-                }
-                if !secondary.is_empty() {
-                    if let Ok(nodes) = type_indices(graph, node_type) {
-                        seen_primary.extend(nodes.iter());
-                    }
-                }
-                let mut params = string_params(&[("type", node_type), ("edge", rel)]);
-                if let Some(min) = card.min {
-                    params.insert("min".to_string(), Value::Int64(min as i64));
-                }
-                if let Some(max) = card.max {
-                    params.insert("max".to_string(), Value::Int64(max as i64));
-                }
-                rows.extend(execute_cardinality_violation(graph, &params, yield_items)?);
-            }
-            if !secondary.is_empty() {
-                let node_var = require_node_yield(yield_items, "cardinality_violation", "node")?;
-                let count_var =
-                    require_scalar_yield(yield_items, "cardinality_violation", "count")?;
-                let min_count = card.min.unwrap_or(0) as usize;
-                let max_count = card.max.map(|v| v as usize);
-                let edge_key = InternedKey::from_str(rel);
-                for nidx in secondary {
-                    if seen_primary.contains(&nidx) {
-                        continue;
-                    }
-                    let count = graph
-                        .graph
-                        .edges_directed(nidx, petgraph::Direction::Outgoing)
-                        .filter(|er| er.connection_type() == edge_key)
-                        .count();
-                    let too_few = count < min_count;
-                    let too_many = max_count.is_some_and(|m| count > m);
-                    if too_few || too_many {
-                        let mut row = ResultRow::new();
-                        row.node_bindings.insert(node_var.clone(), nidx);
-                        row.projected
-                            .insert(count_var.clone(), Value::Int64(count as i64));
-                        rows.push(row);
-                    }
-                }
-            }
-            Ok(CheckOutcome::plain(rows))
-        }
+        DeclaredCheck::Cardinality => check_cardinality_rows(graph, rel, decl, yield_items),
         DeclaredCheck::Inverse | DeclaredCheck::Symmetric => {
             let other = if check == DeclaredCheck::Symmetric {
                 rel
@@ -611,6 +493,138 @@ fn check_rows(
             execute_transitivity_violation(graph, &params, yield_items).map(CheckOutcome::plain)
         }
     }
+}
+
+fn check_required_rows(
+    graph: &DirGraph,
+    rel: &str,
+    decl: &RelationshipDecl,
+    yield_items: &[YieldItem],
+) -> Result<CheckOutcome, String> {
+    let store = &graph.ontology;
+    let Some(domain) = decl.domain.as_ref() else {
+        return Ok(CheckOutcome::plain(Vec::new()));
+    };
+    let node_var = require_node_yield(yield_items, "missing_required_edge", "node")?;
+    let mut rows = Vec::new();
+    let primary_types = accepted_types_all(store, domain.as_slice());
+    let mut seen_primary: FxHashSet<NodeIndex> = FxHashSet::default();
+    let secondary = secondary_nodes_for_endpoints(graph, domain.as_slice());
+    for node_type in &primary_types {
+        if !live(graph, node_type) {
+            continue;
+        }
+        if !secondary.is_empty() {
+            if let Ok(nodes) = type_indices(graph, node_type) {
+                seen_primary.extend(nodes.iter());
+            }
+        }
+        rows.extend(missing_required_edge_for_type(
+            graph, node_type, rel, &node_var,
+        )?);
+    }
+    if !secondary.is_empty() {
+        let edge_key = InternedKey::from_str(rel);
+        for nidx in secondary {
+            if seen_primary.contains(&nidx) {
+                continue;
+            }
+            let has_edge = graph
+                .graph
+                .edges_directed(nidx, petgraph::Direction::Outgoing)
+                .any(|er| er.connection_type() == edge_key);
+            if !has_edge {
+                let mut row = ResultRow::new();
+                row.node_bindings.insert(node_var.clone(), nidx);
+                rows.push(row);
+            }
+        }
+    }
+    let exempt = rows
+        .iter()
+        .map(|row| {
+            !decl.exempt_classes("required").is_empty()
+                && row.node_bindings.get(&node_var).is_some_and(|idx| {
+                    graph.graph.node_view(*idx).is_some_and(|n| {
+                        predicates::source_exempt(
+                            store,
+                            decl,
+                            "required",
+                            n.node_type_str(&graph.interner),
+                            |label| has_secondary_label(graph, *idx, label),
+                        )
+                    })
+                })
+        })
+        .collect::<Vec<bool>>();
+    let properties = vec![Vec::new(); rows.len()];
+    Ok(CheckOutcome {
+        rows,
+        exempt,
+        properties,
+    })
+}
+
+fn check_cardinality_rows(
+    graph: &DirGraph,
+    rel: &str,
+    decl: &RelationshipDecl,
+    yield_items: &[YieldItem],
+) -> Result<CheckOutcome, String> {
+    let store = &graph.ontology;
+    let Some(domain) = decl.domain.as_ref() else {
+        return Ok(CheckOutcome::plain(Vec::new()));
+    };
+    let card = decl.cardinality.expect("gated on presence");
+    let mut rows = Vec::new();
+    let primary_types = accepted_types_all(store, domain.as_slice());
+    let secondary = secondary_nodes_for_endpoints(graph, domain.as_slice());
+    let mut seen_primary: FxHashSet<NodeIndex> = FxHashSet::default();
+    for node_type in &primary_types {
+        if !live(graph, node_type) {
+            continue;
+        }
+        if !secondary.is_empty() {
+            if let Ok(nodes) = type_indices(graph, node_type) {
+                seen_primary.extend(nodes.iter());
+            }
+        }
+        let mut params = string_params(&[("type", node_type), ("edge", rel)]);
+        if let Some(min) = card.min {
+            params.insert("min".to_string(), Value::Int64(min as i64));
+        }
+        if let Some(max) = card.max {
+            params.insert("max".to_string(), Value::Int64(max as i64));
+        }
+        rows.extend(execute_cardinality_violation(graph, &params, yield_items)?);
+    }
+    if !secondary.is_empty() {
+        let node_var = require_node_yield(yield_items, "cardinality_violation", "node")?;
+        let count_var = require_scalar_yield(yield_items, "cardinality_violation", "count")?;
+        let min_count = card.min.unwrap_or(0) as usize;
+        let max_count = card.max.map(|v| v as usize);
+        let edge_key = InternedKey::from_str(rel);
+        for nidx in secondary {
+            if seen_primary.contains(&nidx) {
+                continue;
+            }
+            let count = graph
+                .graph
+                .edges_directed(nidx, petgraph::Direction::Outgoing)
+                .filter(|er| er.connection_type() == edge_key)
+                .count();
+            let too_few = count < min_count;
+            let too_many = max_count.is_some_and(|m| count > m);
+            if too_few || too_many {
+                let mut row = ResultRow::new();
+                row.node_bindings.insert(node_var.clone(), nidx);
+                row.projected
+                    .insert(count_var.clone(), Value::Int64(count as i64));
+                rows.push(row);
+            }
+        }
+    }
+    Ok(CheckOutcome::plain(rows))
 }
 
 fn proc_check(proc_name: &str) -> Option<&'static [DeclaredCheck]> {

@@ -2240,21 +2240,7 @@ fn execute_remove(
                     enforce_node_write_scope(graph, node_idx)?;
                     let key = graph.interner.get_or_intern(label);
                     if graph.remove_node_label(node_idx, key)? {
-                        if graph.ontology_rel_gate && graph.ontology.has_any_label_classes() {
-                            let incident: Vec<petgraph::graph::EdgeIndex> = graph
-                                .graph
-                                .edges_directed(node_idx, petgraph::Direction::Outgoing)
-                                .chain(
-                                    graph
-                                        .graph
-                                        .edges_directed(node_idx, petgraph::Direction::Incoming),
-                                )
-                                .map(|er| er.id())
-                                .collect();
-                            for edge_idx in incident {
-                                graph.note_ontology_edge_touch(edge_idx);
-                            }
-                        }
+                        note_incident_edges_for_label_remove(graph, node_idx);
                         stats.properties_removed += 1;
                     }
                 }
@@ -2264,6 +2250,25 @@ fn execute_remove(
     }
 
     Ok(())
+}
+
+fn note_incident_edges_for_label_remove(graph: &mut DirGraph, node_idx: NodeIndex) {
+    if !(graph.ontology_rel_gate && graph.ontology.has_any_label_classes()) {
+        return;
+    }
+    let incident: Vec<petgraph::graph::EdgeIndex> = graph
+        .graph
+        .edges_directed(node_idx, petgraph::Direction::Outgoing)
+        .chain(
+            graph
+                .graph
+                .edges_directed(node_idx, petgraph::Direction::Incoming),
+        )
+        .map(|er| er.id())
+        .collect();
+    for edge_idx in incident {
+        graph.note_ontology_edge_touch(edge_idx);
+    }
 }
 
 fn execute_merge(
