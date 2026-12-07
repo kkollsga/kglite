@@ -9,6 +9,8 @@ before upgrading.
 
 ## [Unreleased]
 
+## [0.21.11] - 2026-12-07
+
 ### Fixed
 
 - **`extend()` rolls back atomically on `applies_to: "any_label"` refusals and accepts valid node-plus-edge merges.** Refused secondary-label rules no longer leave inserted nodes or labels committed in the target graph, and merging a source graph that adds both a secondary-labelled node and its `domain`- or `required`-constrained edges now evaluates edges after labels land.

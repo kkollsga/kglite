@@ -129,7 +129,7 @@ def _parity_query(kg: KnowledgeGraph) -> list[tuple]:
 # Changing this digest without a format bump is a refactor bug — the
 # whole point of this test is to trip loudly when the `.kgl` byte layout
 # silently drifts.
-GOLDEN_V3_DIGEST = "d28e664e6519e0e68a6e24e085b7874c86e2ae9b07af53e10e77894644a81ba6"
+GOLDEN_V3_DIGEST = "94e9999ed8e7affbfaba001a4031930dc84dbd645d8586b1b6a2bed528eeeead"
 
 # The v3 → v4 format break cleared this set. The
 # v4 loader rejects v3 files (per the user-decided hard break
@@ -510,6 +510,8 @@ ACCEPTABLE_DIGESTS: frozenset[str] = frozenset(
         "943b6ac9d2da86863d3c213c3272ad217edf775a890a24f298c0efc7e1f90152",
         # Demoted from GOLDEN_V3_DIGEST when 0.21.10 took over.
         "6a01ab091c12733eaa08083f32b2ea2c9bc5ea5da69a89c76fe700c4e8e6c354",
+        # Demoted from GOLDEN_V3_DIGEST when 0.21.11 took over.
+        "d28e664e6519e0e68a6e24e085b7874c86e2ae9b07af53e10e77894644a81ba6",
     }
 )
 

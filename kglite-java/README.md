@@ -34,12 +34,12 @@ release named there onward.
 <dependency>
   <groupId>io.github.kkollsga</groupId>
   <artifactId>kglite</artifactId>
-  <version>0.21.10</version>
+  <version>0.21.11</version>
 </dependency>
 ```
 
 ```kotlin
-implementation("io.github.kkollsga:kglite:0.21.10")
+implementation("io.github.kkollsga:kglite:0.21.11")
 ```
 
 The jar carries its own native library — nothing to install, no
