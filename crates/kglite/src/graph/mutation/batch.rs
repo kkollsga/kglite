@@ -254,6 +254,7 @@ impl BatchProcessor {
                 node_type: type_key,
                 properties: PropertyStorage::Columnar(ColumnarRow::new(row_id)),
             };
+            graph.observe_explicit_id(&creation.id);
             let node_idx = GraphWrite::add_node(&mut graph.graph, node_data);
             graph.note_tx_node_created(node_idx);
             if let Some(recording) = graph.graph.recording_mut() {

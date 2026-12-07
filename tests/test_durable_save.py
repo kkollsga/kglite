@@ -217,3 +217,45 @@ def test_concurrent_threads_get_error_not_panic():
     # Any errors collected must be the clean, classifiable borrow error.
     for e in errors:
         assert isinstance(e, RuntimeError) and "concurrent" in str(e).lower()
+
+
+@pytest.mark.parametrize("storage", ["memory", "mapped", "disk"])
+def test_auto_id_after_delete_create_reopen_is_unused(tmp_path, storage):
+    """Regression #248: delete + create + reopen must not reuse a live auto-assigned id."""
+    path = str(tmp_path / f"g_{storage}.kgl")
+    g = kglite.open(path, storage=storage)
+    g.cypher("CREATE (:A {name: 'a1'}), (:A {name: 'a2'})")
+    g.cypher("MATCH (n:A {name: 'a1'}) DELETE n")
+    g.cypher("CREATE (:A {name: 'a3'})")
+    g.close()
+
+    g = kglite.open(path, storage=storage)
+    g.cypher("CREATE (:A {name: 'a4'})")
+    g.cypher("CREATE (:B {name: 'b1'})")
+    ids = [r["id"] for r in g.cypher("MATCH (n) RETURN id(n) AS id").to_list()]
+    g.close()
+    assert len(ids) == len(set(ids)) == 4
+
+
+def test_auto_id_after_explicit_sparse_id_and_nondurable_save_load(tmp_path):
+    """Regression #248: explicit sparse id + reopen and non-durable save/load stay collision-free."""
+    durable_path = str(tmp_path / "sparse.kgl")
+    g = kglite.open(durable_path)
+    g.cypher("CREATE (:A {id: 1, name: 'a1'})")
+    g.close()
+    g = kglite.open(durable_path)
+    g.cypher("CREATE (:A {name: 'a2'})")
+    ids = [r["id"] for r in g.cypher("MATCH (n:A) RETURN id(n) AS id").to_list()]
+    g.close()
+    assert len(ids) == len(set(ids)) == 2
+
+    nondurable_path = str(tmp_path / "nondurable.kgl")
+    g2 = kglite.KnowledgeGraph()
+    g2.cypher("CREATE (:A {name: 'a1'}), (:A {name: 'a2'})")
+    g2.cypher("MATCH (n:A {name: 'a1'}) DELETE n")
+    g2.cypher("CREATE (:A {name: 'a3'})")
+    g2.save(nondurable_path)
+    g3 = kglite.load(nondurable_path)
+    g3.cypher("CREATE (:A {name: 'a4'})")
+    ids2 = [r["id"] for r in g3.cypher("MATCH (n:A) RETURN id(n) AS id").to_list()]
+    assert len(ids2) == len(set(ids2)) == 3

@@ -585,6 +585,62 @@ impl IdIndexBase {
         self.dir.contains_key(name)
     }
 
+    /// Exact max numeric `u32` id for `name` in the base mapping:
+    /// - `None` if `name` is absent from `self.dir` (caller falls back to scanning);
+    /// - `Some(None)` if `name` is present and holds no `0..=u32::MAX` numeric id;
+    /// - `Some(Some(max))` for the largest `0..=u32::MAX` numeric id.
+    pub(crate) fn max_u32_id(&self, name: &str) -> Option<Option<u32>> {
+        let entry = self.dir.get(name)?;
+        if entry.num_entries == 0 {
+            return Some(None);
+        }
+        match entry.variant {
+            VARIANT_INTEGER => {
+                let (keys, _) = self.integer_bytes(entry)?;
+                Some(read_le_u32(keys, entry.num_entries as usize - 1))
+            }
+            VARIANT_INT64 => {
+                let (keys, _) = self.int64_parts_of(entry)?;
+                let n = entry.num_entries as usize;
+                // Keys are strictly ascending i64s; binary-search for the
+                // largest key <= u32::MAX, then check >= 0.
+                let mut lo = 0usize;
+                let mut hi = n;
+                while lo < hi {
+                    let mid = lo + (hi - lo) / 2;
+                    let val = read_le_i64(keys, mid)?;
+                    if val <= u32::MAX as i64 {
+                        lo = mid + 1;
+                    } else {
+                        hi = mid;
+                    }
+                }
+                if lo == 0 {
+                    return Some(None);
+                }
+                let best = read_le_i64(keys, lo - 1)?;
+                Some((best >= 0).then_some(best as u32))
+            }
+            VARIANT_STRING => Some(None),
+            VARIANT_GENERAL => {
+                let map = self.general_map(name, entry)?;
+                let mut max_id: Option<u32> = None;
+                for key in map.keys() {
+                    let candidate = match key {
+                        Value::UniqueId(u) => Some(*u),
+                        Value::Int64(i) if *i >= 0 && *i <= u32::MAX as i64 => Some(*i as u32),
+                        _ => None,
+                    };
+                    if let Some(c) = candidate {
+                        max_id = Some(max_id.map_or(c, |m| m.max(c)));
+                    }
+                }
+                Some(max_id)
+            }
+            _ => None,
+        }
+    }
+
     pub fn lookup(&self, name: &str, id: &Value) -> Option<NodeIndex> {
         let entry = self.dir.get(name)?;
         match entry.variant {
@@ -833,6 +889,16 @@ impl IdIndexStore {
         let untouched = self.removed.is_empty() && self.overlay.read().unwrap().is_empty();
         let origin = self.base.as_deref()?.current_origin()?;
         untouched.then_some(origin)
+    }
+
+    /// Exact max numeric `u32` id for `name` when served unmodified from the
+    /// file-backed base; `None` if `name` is in the overlay, removed, or
+    /// absent from the base (caller falls back to scanning the type's nodes).
+    pub(crate) fn base_max_u32_id(&self, name: &str) -> Option<Option<u32>> {
+        if self.removed.contains(name) || self.overlay.read().unwrap().contains_key(name) {
+            return None;
+        }
+        self.base.as_deref()?.max_u32_id(name)
     }
 
     pub fn contains_key(&self, name: &str) -> bool {

@@ -614,13 +614,14 @@ pub(crate) fn parse_conflict_mode(option: Option<&str>) -> Result<ConflictHandli
 /// Track the numeric ids a bulk load supplies, so the caller can raise the
 /// engine's auto-id high-water mark past them after the row loop (why it
 /// matters: the call site in `add_nodes`).
-fn note_loaded_id(max_loaded_id: &mut u32, id: &Value) {
-    match id {
-        Value::UniqueId(u) => *max_loaded_id = (*max_loaded_id).max(*u),
-        Value::Int64(i) if *i >= 0 && *i <= u32::MAX as i64 => {
-            *max_loaded_id = (*max_loaded_id).max(*i as u32)
-        }
-        _ => {}
+fn note_loaded_id(max_loaded_id: &mut Option<u32>, id: &Value) {
+    let seen = match id {
+        Value::UniqueId(u) => Some(*u),
+        Value::Int64(i) if *i >= 0 && *i <= u32::MAX as i64 => Some(*i as u32),
+        _ => None,
+    };
+    if let Some(u) = seen {
+        *max_loaded_id = Some(max_loaded_id.map_or(u, |m| m.max(u)));
     }
 }
 
@@ -1017,7 +1018,7 @@ pub fn add_nodes(
     // it, a load of sparse ids — one row with id 5 into an empty graph —
     // leaves the mark at 0 and a later `CREATE` with no `id` walks up onto a
     // live id. See `DirGraph::next_auto_node_id`.
-    let mut max_loaded_id: u32 = 0;
+    let mut max_loaded_id: Option<u32> = None;
 
     for row_idx in 0..df_data.row_count() {
         let id = match df_data.get_value_by_index(row_idx, id_idx) {
@@ -1050,7 +1051,9 @@ pub fn add_nodes(
         batch.add_action(action, graph)?;
     }
 
-    graph.observe_explicit_id(&Value::UniqueId(max_loaded_id));
+    if let Some(max_id) = max_loaded_id {
+        graph.observe_explicit_id(&Value::UniqueId(max_id));
+    }
 
     describe_skipped_rows(
         &mut errors,

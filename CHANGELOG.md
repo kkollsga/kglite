@@ -13,6 +13,10 @@ before upgrading.
 
 - **Updated `serde_json` to `1.0.157` (RUSTSEC-2026-0649, RUSTSEC-2026-0650) and `calamine` to `0.40.0` (RUSTSEC-2026-0628).**
 
+### Fixed
+
+- **Auto-assigned node IDs no longer collide after delete, `vacuum()`, or sparse explicit IDs followed by reopen (#248).** `DirGraph::next_auto_id` is now persisted in file metadata whenever it exceeds `node_bound()`, and older files lacking the field seed their high-water mark lazily on the first auto-ID `CREATE` (zero cost on read-only opens). Reported by @cognite-fholm.
+
 ## [0.21.9] - 2026-12-02
 
 ### Changed

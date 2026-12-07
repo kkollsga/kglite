@@ -520,6 +520,12 @@ pub(crate) struct FileMetadata {
     /// Pre-computed type-level graph for instant describe() at any scale.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     type_connectivity: Option<Vec<ConnectivityTriple>>,
+    /// High-water mark for engine-minted node ids (`DirGraph::next_auto_id`).
+    /// Persisted only when seeded and strictly above `node_bound()` (after
+    /// slot-recycling deletes, `vacuum()`, or sparse explicit integer ids), so
+    /// saves whose ids lie within `node_bound()` remain byte-identical.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    next_auto_id: Option<u32>,
 }
 
 fn default_ts_data_version() -> u32 {
@@ -630,6 +636,9 @@ impl FileMetadata {
                 crate::graph::introspection::sort_connectivity_triples(&mut triples);
                 triples
             }),
+            next_auto_id: (graph.next_auto_id_seeded
+                && graph.next_auto_id > graph.graph.node_bound() as u32)
+                .then_some(graph.next_auto_id),
         }
     }
 
@@ -700,6 +709,12 @@ impl FileMetadata {
         graph.mapped_origin.fallbacks = Arc::new(self.mapped_fallbacks);
         graph.checkpoint_lsn = self.checkpoint_lsn;
         graph.cdc_handoff = self.cdc_handoff;
+        if let Some(next_id) = self.next_auto_id {
+            graph.next_auto_id = graph.next_auto_id.max(next_id);
+            graph.next_auto_id_seeded = true;
+        } else {
+            graph.next_auto_id_seeded = false;
+        }
         graph.spatial_configs = self.spatial_configs;
         graph.timeseries_configs = self.timeseries_configs;
         graph.temporal = TemporalDeclarations::from_file(

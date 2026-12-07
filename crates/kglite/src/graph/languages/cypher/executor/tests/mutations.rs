@@ -185,6 +185,95 @@ fn test_auto_assigned_ids_are_never_reused_after_delete() {
 }
 
 #[test]
+fn test_auto_assigned_ids_survive_delete_create_save_load_and_legacy_fallback() {
+    fn run(g: &mut DirGraph, q: &str) {
+        let query = parser::parse_cypher(q).unwrap();
+        execute_mutable(
+            g,
+            &query,
+            HashMap::new(),
+            crate::graph::algorithms::Interrupt::default(),
+        )
+        .unwrap();
+    }
+    fn live_ids(g: &DirGraph) -> Vec<Value> {
+        g.graph
+            .node_indices()
+            .filter_map(|i| g.graph.node_view(i).map(|n| n.id().into_owned()))
+            .collect()
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+
+    // 1. Delete + create (reuses freed slot) + save + reload (issue #248).
+    let path1 = dir.path().join("delete_reopen.kgl");
+    let mut g = DirGraph::new();
+    run(&mut g, "CREATE (:A {name: 'a1'}), (:A {name: 'a2'})");
+    run(&mut g, "MATCH (n:A {name: 'a1'}) DELETE n");
+    run(&mut g, "CREATE (:A {name: 'a3'})");
+    crate::graph::io::file::save_graph(&mut std::sync::Arc::new(g), path1.to_str().unwrap())
+        .unwrap();
+
+    let mut reloaded =
+        (*crate::graph::io::file::load_file(path1.to_str().unwrap()).unwrap()).clone();
+    run(&mut reloaded, "CREATE (:A {name: 'a4'})");
+    run(&mut reloaded, "CREATE (:B {name: 'b1'})");
+    let ids = live_ids(&reloaded);
+    let unique: std::collections::HashSet<&Value> = ids.iter().collect();
+    assert_eq!(unique.len(), 4, "duplicate ids after reopen: {ids:?}");
+
+    // 2. Explicit sparse integer id + save + reload (no delete).
+    let path2 = dir.path().join("sparse_reopen.kgl");
+    let mut g2 = DirGraph::new();
+    run(&mut g2, "CREATE (:A {id: 1, name: 'a1'})");
+    crate::graph::io::file::save_graph(&mut std::sync::Arc::new(g2), path2.to_str().unwrap())
+        .unwrap();
+    let mut reloaded2 =
+        (*crate::graph::io::file::load_file(path2.to_str().unwrap()).unwrap()).clone();
+    run(&mut reloaded2, "CREATE (:A {name: 'a2'})");
+    let ids2 = live_ids(&reloaded2);
+    let unique2: std::collections::HashSet<&Value> = ids2.iter().collect();
+    assert_eq!(
+        unique2.len(),
+        2,
+        "duplicate ids after sparse reopen: {ids2:?}"
+    );
+
+    // 3. vacuum() + save + reload.
+    let path3 = dir.path().join("vacuum_reopen.kgl");
+    let mut g3 = DirGraph::new();
+    run(
+        &mut g3,
+        "CREATE (:A {name: 'a1'}), (:A {name: 'a2'}), (:A {name: 'a3'})",
+    );
+    run(&mut g3, "MATCH (n:A {name: 'a1'}) DELETE n");
+    g3.vacuum();
+    crate::graph::io::file::save_graph(&mut std::sync::Arc::new(g3), path3.to_str().unwrap())
+        .unwrap();
+    let mut reloaded3 =
+        (*crate::graph::io::file::load_file(path3.to_str().unwrap()).unwrap()).clone();
+    run(&mut reloaded3, "CREATE (:A {name: 'a4'})");
+    let ids3 = live_ids(&reloaded3);
+    let unique3: std::collections::HashSet<&Value> = ids3.iter().collect();
+    assert_eq!(
+        unique3.len(),
+        3,
+        "duplicate ids after vacuum reopen: {ids3:?}"
+    );
+
+    // 4. Legacy-file lazy fallback: simulate a pre-fix file whose metadata
+    //    omitted `next_auto_id` while live id 2 sits at node_bound() == 2.
+    let mut legacy = (*crate::graph::io::file::load_file(path1.to_str().unwrap()).unwrap()).clone();
+    legacy.next_auto_id = 0;
+    legacy.next_auto_id_seeded = false;
+    run(&mut legacy, "CREATE (:A {name: 'a4'})");
+    assert!(legacy.next_auto_id_seeded);
+    let ids4 = live_ids(&legacy);
+    let unique4: std::collections::HashSet<&Value> = ids4.iter().collect();
+    assert_eq!(unique4.len(), 3, "legacy lazy fallback collided: {ids4:?}");
+}
+
+#[test]
 fn test_create_node_with_properties() {
     let mut graph = DirGraph::new();
     let query = parser::parse_cypher("CREATE (n:Product {name: 'Laptop', price: 999})").unwrap();

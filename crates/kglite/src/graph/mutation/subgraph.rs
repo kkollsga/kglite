@@ -386,6 +386,7 @@ fn copy_node(source: &DirGraph, dest: &mut DirGraph, old_idx: NodeIndex) -> Node
         .into_iter()
         .map(|(key, value)| (source.interner.resolve(key).to_string(), value))
         .collect();
+    dest.observe_explicit_id(&id);
     dest.insert_node_routed(id, title, node_type, properties)
 }
 

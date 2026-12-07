@@ -826,11 +826,18 @@ pub struct DirGraph {
     #[serde(skip)]
     pub(crate) cdc: Option<crate::graph::cdc::CdcHandle>,
     /// High-water mark for engine-minted node ids — see
-    /// [`DirGraph::next_auto_node_id`]. Never serialized: it is re-derived
-    /// from `node_bound()` on first use, so a loaded `.kgl` starts above the
-    /// ids it holds without persisting (or format-breaking for) a counter.
+    /// [`DirGraph::next_auto_node_id`]. Persisted in `FileMetadata` only when
+    /// it exceeds `node_bound()`; older files (or graphs within `node_bound()`)
+    /// re-seed lazily on the first auto-id allocation via `next_auto_id_seeded`.
     #[serde(skip, default)]
     pub(crate) next_auto_id: u32,
+    /// Whether `next_auto_id` is known to sit strictly above every live numeric
+    /// node id (`UniqueId` / non-negative `u32`-range `Int64`) in the graph.
+    /// `true` for fresh graphs and loads carrying a persisted `next_auto_id`;
+    /// `false` on loads that omitted the field, triggering a one-shot lazy scan
+    /// on the first `next_auto_node_id()` call (zero cost on read-only opens).
+    #[serde(skip, default = "default_true")]
+    pub(crate) next_auto_id_seeded: bool,
     /// Property key interner: maps InternedKey(u64) → original string.
     /// Populated during ingestion (add_nodes, CREATE, SET) and deserialization.
     /// Skipped during serde — rebuilt on load by the InternedKey Deserialize impl.
@@ -873,6 +880,10 @@ pub struct DirGraph {
 
 pub(crate) fn default_auto_vacuum_threshold() -> Option<f64> {
     Some(0.3)
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Drop for DirGraph {
@@ -944,16 +955,68 @@ impl DirGraph {
     /// replay folds ops by `(node_type, id)`, so a duplicate id makes recovery
     /// silently *merge* two nodes the live graph kept apart.
     ///
-    /// The mark is a session-scoped high-water line rather than a persisted
-    /// counter: `max`-ing against `node_bound()` on every call re-seeds it
-    /// above a freshly loaded graph's own ids for free, so no `.kgl` field —
-    /// and no postcard format break — is needed. In the common no-delete case
-    /// the two advance in lockstep and the ids handed out are byte-identical
-    /// to the old ones (0, 1, 2, …).
+    /// The mark is persisted in `FileMetadata` whenever `next_auto_id_seeded`
+    /// holds and `next_auto_id > node_bound()`, so save/reopen after deletes,
+    /// `vacuum()`, or sparse explicit integer ids stays O(1) without changing
+    /// saved bytes for graphs already within `node_bound()`. Legacy files
+    /// lacking the field start with `next_auto_id_seeded = false` and perform
+    /// a one-shot lazy scan on the first auto-id allocation, so read-only
+    /// opens pay no scan cost.
     pub(crate) fn next_auto_node_id(&mut self) -> Value {
+        if !self.next_auto_id_seeded {
+            self.seed_next_auto_id();
+        }
         let candidate = self.next_auto_id.max(self.graph.node_bound() as u32);
         self.next_auto_id = candidate.saturating_add(1);
         Value::UniqueId(candidate)
+    }
+
+    /// One-shot lazy scan of live numeric node ids to raise `next_auto_id`
+    /// above every existing `UniqueId` / `0..=u32::MAX` `Int64` id. Uses O(1)
+    /// last-key probes against file-backed `IdIndexBase` where unmodified, and
+    /// scans only uncovered types.
+    fn seed_next_auto_id(&mut self) {
+        self.next_auto_id_seeded = true;
+        if self.graph.node_count() == 0 {
+            return;
+        }
+        let mut max_seen: Option<u32> = None;
+        let note = |max_seen: &mut Option<u32>, id: &Value| {
+            let v = match id {
+                Value::UniqueId(u) => Some(*u),
+                Value::Int64(i) if *i >= 0 && *i <= u32::MAX as i64 => Some(*i as u32),
+                _ => None,
+            };
+            if let Some(u) = v {
+                *max_seen = Some(max_seen.map_or(u, |m| m.max(u)));
+            }
+        };
+        if self.type_indices.is_empty() {
+            for idx in self.graph.node_indices() {
+                if let Some(view) = self.graph.node_view(idx) {
+                    note(&mut max_seen, &view.id());
+                }
+            }
+        } else {
+            for type_name in self.type_indices.keys() {
+                if let Some(base_max) = self.id_indices.base_max_u32_id(type_name) {
+                    if let Some(u) = base_max {
+                        max_seen = Some(max_seen.map_or(u, |m| m.max(u)));
+                    }
+                    continue;
+                }
+                if let Some(members) = self.type_indices.get(type_name) {
+                    for idx in members.iter() {
+                        if let Some(view) = self.graph.node_view(idx) {
+                            note(&mut max_seen, &view.id());
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(max_id) = max_seen {
+            self.next_auto_id = self.next_auto_id.max(max_id.saturating_add(1));
+        }
     }
 
     /// Keep the auto-id high-water mark above an id the *caller* supplied, so
@@ -1000,6 +1063,7 @@ impl DirGraph {
             graph_id: next_graph_id(),
             cdc: None,
             next_auto_id: 0,
+            next_auto_id_seeded: true,
             graph,
             type_indices: TypeIndexStore::new(),
             schema_definition: None,
