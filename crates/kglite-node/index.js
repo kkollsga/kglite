@@ -846,5 +846,7 @@ module.exports.RowStream = nativeBinding.RowStream
 module.exports.Time = nativeBinding.Time
 module.exports.Transaction = nativeBinding.Transaction
 module.exports.ZonedDateTime = nativeBinding.ZonedDateTime
+module.exports.memoryStats = nativeBinding.memoryStats
 module.exports.open = nativeBinding.open
+module.exports.resetMemoryPeak = nativeBinding.resetMemoryPeak
 module.exports.version = nativeBinding.version

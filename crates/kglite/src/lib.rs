@@ -29,6 +29,7 @@ pub mod error;
 // keeps the wrapper crates honest.
 pub(crate) mod graph;
 pub mod graphgen;
+pub(crate) mod memory;
 #[cfg(feature = "okf")]
 pub mod okf;
 pub mod param;
@@ -894,12 +895,14 @@ pub mod api {
         };
     }
 
-    /// The allocator-release seam. A host that links its own global allocator
-    /// registers `ReleaseHooks` that return freed pages to the OS; an embedder
-    /// that replaces a large graph (the MCP server) wraps each load or swap in
-    /// a `ReleaseScope`. No hooks registered means no effect.
+    /// Allocator seams: OS page-release hooks (`ReleaseHooks` / `ReleaseScope`)
+    /// and the sharded tracking allocator wrapper (`TrackingAllocator` /
+    /// `MemoryStats` / `stats` / `reset_peak`) shared by bindings that install
+    /// a `#[global_allocator]` (`kglite-c`, `kglite-node`). Core itself does
+    /// not install a global allocator.
     pub mod memory {
         pub use crate::graph::memory_release::{set_release_hooks, ReleaseHooks, ReleaseScope};
+        pub use crate::memory::{reset_peak, stats, MemoryStats, TrackingAllocator};
     }
 
     /// Durable transactions — the write-ahead log (append / recover / replay)

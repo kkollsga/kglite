@@ -236,7 +236,7 @@ typedef struct KgMemStats {
    */
   uint64_t current_bytes;
   /**
-   * Peak live Rust-heap bytes since process start.
+   * Peak live Rust-heap bytes since process start (or last reset).
    */
   uint64_t peak_bytes;
   /**
@@ -480,6 +480,12 @@ typedef struct KgliteTx {
  * kglite's memory footprint in its own metrics.
  */
  struct KgMemStats kglite_memory_stats(void);
+
+/**
+ * Reset the tracked peak live Rust-heap byte counter to the current live byte
+ * count. Useful for measuring peak memory across a single workload or test.
+ */
+ void kglite_memory_reset_peak(void);
 
 /**
  * Create a cancellation token.

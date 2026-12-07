@@ -35,7 +35,7 @@
 //! - [`ontology`] — ontology declaration (`kglite_session_define_ontology`),
 //!   sharing Python's one ontology dialect.
 //! - [`result`] — `KgliteCypherResult` opaque handle + JSON accessors.
-//! - [`alloc`] — tracking global allocator + `kglite_memory_stats`.
+//! - [`alloc`] — tracking global allocator + `kglite_memory_stats` / `kglite_memory_reset_peak`.
 //!
 //! Each submodule's items are re-exported at the crate root so the
 //! generated `kglite.h` is a flat namespace.

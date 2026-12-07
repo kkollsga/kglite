@@ -2744,6 +2744,19 @@ pub fn kglite::api::io::write_kgl_to_layout<W: core::io::write::Write>(&kglite::
 pub fn kglite::api::io::write_kgl_with(&kglite::api::DirGraph, &str, bool) -> core::io::error::Result<()>
 pub type kglite::api::io::RelationshipKeys = std::collections::hash::map::HashMap<alloc::string::String, alloc::string::String>
 pub mod kglite::api::memory
+pub struct kglite::api::memory::MemoryStats
+pub kglite::api::memory::MemoryStats::current_bytes: u64
+pub kglite::api::memory::MemoryStats::peak_bytes: u64
+pub kglite::api::memory::MemoryStats::total_allocs: u64
+impl core::clone::Clone for kglite::api::memory::MemoryStats
+pub fn kglite::api::memory::MemoryStats::clone(&self) -> kglite::api::memory::MemoryStats
+impl core::cmp::Eq for kglite::api::memory::MemoryStats
+impl core::cmp::PartialEq for kglite::api::memory::MemoryStats
+pub fn kglite::api::memory::MemoryStats::eq(&self, &kglite::api::memory::MemoryStats) -> bool
+impl core::fmt::Debug for kglite::api::memory::MemoryStats
+pub fn kglite::api::memory::MemoryStats::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for kglite::api::memory::MemoryStats
+impl core::marker::StructuralPartialEq for kglite::api::memory::MemoryStats
 pub struct kglite::api::memory::ReleaseHooks
 pub kglite::api::memory::ReleaseHooks::enter: fn()
 pub kglite::api::memory::ReleaseHooks::leave: fn()
@@ -2755,7 +2768,17 @@ impl kglite::api::memory::ReleaseScope
 pub fn kglite::api::memory::ReleaseScope::enter() -> Self
 impl core::ops::drop::Drop for kglite::api::memory::ReleaseScope
 pub fn kglite::api::memory::ReleaseScope::drop(&mut self)
+pub struct kglite::api::memory::TrackingAllocator<A>(pub A)
+impl<A> kglite::api::memory::TrackingAllocator<A>
+pub const fn kglite::api::memory::TrackingAllocator<A>::new(A) -> Self
+impl<A: core::alloc::global::GlobalAlloc> core::alloc::global::GlobalAlloc for kglite::api::memory::TrackingAllocator<A>
+pub unsafe fn kglite::api::memory::TrackingAllocator<A>::alloc(&self, core::alloc::layout::Layout) -> *mut u8
+pub unsafe fn kglite::api::memory::TrackingAllocator<A>::alloc_zeroed(&self, core::alloc::layout::Layout) -> *mut u8
+pub unsafe fn kglite::api::memory::TrackingAllocator<A>::dealloc(&self, *mut u8, core::alloc::layout::Layout)
+pub unsafe fn kglite::api::memory::TrackingAllocator<A>::realloc(&self, *mut u8, core::alloc::layout::Layout, usize) -> *mut u8
+pub fn kglite::api::memory::reset_peak() -> u64
 pub fn kglite::api::memory::set_release_hooks(kglite::api::memory::ReleaseHooks) -> bool
+pub fn kglite::api::memory::stats() -> kglite::api::memory::MemoryStats
 pub mod kglite::api::mutation
 pub enum kglite::api::mutation::ColumnData
 pub kglite::api::mutation::ColumnData::Boolean(alloc::vec::Vec<core::option::Option<bool>>)

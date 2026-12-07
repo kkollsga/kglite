@@ -316,6 +316,23 @@ export interface LeaseHolderInfo {
   self: boolean
 }
 
+/** Return current process-wide Rust-heap statistics from the tracking allocator. */
+export declare function memoryStats(): MemoryStats
+
+/**
+ * Process-wide Rust-heap statistics from the addon's tracking allocator.
+ * Counts only allocations through the Rust global allocator; V8's heap is
+ * separate.
+ */
+export interface MemoryStats {
+  /** Current live Rust-heap bytes (allocated minus freed). */
+  currentBytes: number
+  /** Peak live Rust-heap bytes since process start (or the last `resetMemoryPeak()`). */
+  peakBytes: number
+  /** Total number of allocations since process start (monotonic). */
+  totalAllocs: number
+}
+
 export interface MutationStats {
   nodesCreated: number
   relationshipsCreated: number
@@ -433,6 +450,9 @@ export interface QueryResult {
   /** Present only when `rowLimit` dropped rows. */
   truncated?: Truncated
 }
+
+/** Reset the tracked peak live Rust-heap byte counter to the current live byte count. */
+export declare function resetMemoryPeak(): void
 
 export interface StreamOptions {
   /** Deadline in milliseconds for the query; `0` disables it. */

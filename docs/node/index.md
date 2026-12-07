@@ -375,6 +375,10 @@ A function that throws, rejects, returns the wrong shape or the wrong width fail
 - **Deadlock limit.** A pool thread waits for each call. An embedder that itself awaits queries on the same graph, while every pool thread is waiting on embedders, cannot finish. The call ends after `timeoutMs` with an error. Keep the function free of graph calls.
 - **No synchronous path.** Embedding never runs on the JavaScript thread. Code that would reach it there fails with an error instead of hanging.
 
+## Memory stats
+
+`memoryStats()` returns process-wide Rust-heap counters: `{ currentBytes, peakBytes, totalAllocs }`. It tracks allocations through the Rust global allocator only; V8's heap is separate. Call `resetMemoryPeak()` to reset `peakBytes` to the current live byte count.
+
 ## Not in version 1
 
 - Streaming every query shape. `graph.stream()` streams a single-pattern `MATCH … RETURN` out of the engine; shapes that need their whole input first are still built whole.

@@ -27,11 +27,12 @@ mod tx;
 pub mod typings;
 mod values;
 
-// mimalloc, v2 line: the allocator kglite-py and kglite-c ship, for the same
-// reason (the engine is allocation-heavy; the system allocator cost 22-32% on
-// macOS). See crates/kglite-py/src/lib.rs for why v2 and not v3.
+// mimalloc, v2 line, wrapped in the engine's sharded tracking allocator so
+// callers can inspect Rust-side heap usage via `memoryStats()`. See
+// crates/kglite-py/src/lib.rs for why v2 and not v3.
 #[global_allocator]
-static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+static GLOBAL: kglite::api::memory::TrackingAllocator<mimalloc::MiMalloc> =
+    kglite::api::memory::TrackingAllocator::new(mimalloc::MiMalloc);
 
 /// Result type for every export; the error status doubles as the JS `code`.
 pub type JsResult<T> = std::result::Result<T, napi::Error<&'static str>>;
@@ -64,6 +65,41 @@ pub fn contain<T>(f: impl FnOnce() -> JsResult<T>) -> JsResult<T> {
 #[napi]
 pub fn version() -> napi::Result<String, &'static str> {
     contain(|| Ok(env!("CARGO_PKG_VERSION").to_string()))
+}
+
+/// Process-wide Rust-heap statistics from the addon's tracking allocator.
+/// Counts only allocations through the Rust global allocator; V8's heap is
+/// separate.
+#[napi(object)]
+pub struct MemoryStats {
+    /// Current live Rust-heap bytes (allocated minus freed).
+    pub current_bytes: f64,
+    /// Peak live Rust-heap bytes since process start (or the last `resetMemoryPeak()`).
+    pub peak_bytes: f64,
+    /// Total number of allocations since process start (monotonic).
+    pub total_allocs: f64,
+}
+
+/// Return current process-wide Rust-heap statistics from the tracking allocator.
+#[napi]
+pub fn memory_stats() -> napi::Result<MemoryStats, &'static str> {
+    contain(|| {
+        let s = kglite::api::memory::stats();
+        Ok(MemoryStats {
+            current_bytes: s.current_bytes as f64,
+            peak_bytes: s.peak_bytes as f64,
+            total_allocs: s.total_allocs as f64,
+        })
+    })
+}
+
+/// Reset the tracked peak live Rust-heap byte counter to the current live byte count.
+#[napi]
+pub fn reset_memory_peak() -> napi::Result<(), &'static str> {
+    contain(|| {
+        let _ = kglite::api::memory::reset_peak();
+        Ok(())
+    })
 }
 
 /// Test-only: a panic on a pool thread must reject the promise, not abort.

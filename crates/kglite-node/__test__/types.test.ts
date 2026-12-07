@@ -1,6 +1,8 @@
 // Compile-time contract for index.d.ts: checked by `tsc --noEmit`, never run.
 import {
   open,
+  memoryStats,
+  resetMemoryPeak,
   Duration,
   Graph,
   KgFloat,
@@ -16,6 +18,7 @@ import {
   type KgValue,
   type BackupReport,
   type Checkpoint,
+  type MemoryStats,
   type OpenAdvisory,
   type OpenInfo,
   type OntologyDeclared,
@@ -112,6 +115,12 @@ export async function flow(): Promise<void> {
   const node = result.rows[0].node as KgNode;
   const labels: string[] = node.labels;
   void labels;
+
+  // Memory stats.
+  const mem: MemoryStats = memoryStats();
+  const bytes: number = mem.currentBytes + mem.peakBytes + mem.totalAllocs;
+  resetMemoryPeak();
+  void bytes;
 
   // @ts-expect-error integers option accepts only 'safe' | 'bigint'
   await open('/tmp/x.kgl', { integers: 'number' });
