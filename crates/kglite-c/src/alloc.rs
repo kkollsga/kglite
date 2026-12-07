@@ -81,11 +81,16 @@ mod tests {
         assert_eq!(v.len(), 10_000);
     }
 
+    /// Serialise tests that make tens-of-MiB allocations so their tallies do
+    /// not land inside each other's before/after measurement window.
+    static LARGE_ALLOC_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     /// A realloc moves the live-byte tally by the size difference. The
     /// counters are process-wide and other tests run concurrently, so the
     /// check allows a margin far below the 64 MiB it measures.
     #[test]
     fn realloc_moves_the_live_byte_tally() {
+        let _guard = LARGE_ALLOC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         const MIB: u64 = 1 << 20;
         let mut buffer: Vec<u8> = Vec::with_capacity(MIB as usize);
         buffer.push(1);
@@ -102,6 +107,7 @@ mod tests {
 
     #[test]
     fn reset_peak_lowers_peak_after_free() {
+        let _guard = LARGE_ALLOC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         const MIB: usize = 1 << 20;
         let buffer: Vec<u8> = vec![1u8; 32 * MIB];
         let at_peak = kglite_memory_stats();

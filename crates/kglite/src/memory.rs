@@ -194,7 +194,7 @@ mod tests {
             assert!(!p1.is_null());
             let after_small = stats();
             assert!(after_small.current_bytes >= before.current_bytes + 4096);
-            assert!(after_small.total_allocs >= before.total_allocs + 1);
+            assert!(after_small.total_allocs > before.total_allocs);
 
             let p1 = alloc.realloc(p1, small, big_size);
             assert!(!p1.is_null());

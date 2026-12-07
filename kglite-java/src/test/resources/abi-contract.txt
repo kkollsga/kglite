@@ -4,6 +4,7 @@
 BOUND	struct KgliteAbiVersion kglite_abi_version(void)
 BOUND	struct KgliteStorageFormat kglite_storage_format_version(void)
 -	struct KgMemStats kglite_memory_stats(void)
+-	void kglite_memory_reset_peak(void)
 BOUND	KgliteStatusCode kglite_cancel_token_new(struct KgliteCancelToken **out_token)
 BOUND	KgliteStatusCode kglite_cancel_token_cancel(const struct KgliteCancelToken *token)
 BOUND	void kglite_cancel_token_free(struct KgliteCancelToken *token)
