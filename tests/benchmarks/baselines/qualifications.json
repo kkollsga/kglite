@@ -228,6 +228,12 @@
       "sha256": "9a0470cb6ba0fc57918c63d959bc016f2f4c32bb8d8945ca299874603f881d6b",
       "status": "accepted"
     },
+    "0_21_10.json": {
+      "evidence": "New release capture; awaiting control/measurement qualification.",
+      "platform": "Darwin/arm64",
+      "sha256": "b5b2b753f02221749f90c1a7f2edabdf906f8be3579762462dce22c4f0f68123",
+      "status": "pending"
+    },
     "0_21_2.json": {
       "evidence": "0.21.2 release capture 2026-10-24 14:40-14:46, load 3.8-5.6 (not idle); vs 0_21_1 min: median +2.5%, worst +9.0% scan_under_held_overlay_after_deletes, no cell >+20%; uniform shift with no engine change on those paths (release touched planner window bail, embeddings idle path, ontology, diagnostics)",
       "platform": "Darwin/arm64",
@@ -277,10 +283,10 @@
       "status": "rejected"
     },
     "current.json": {
-      "evidence": "Release 0.21.9, 2026-12-02 ~22:33-22:43 local on Mac16,10 (M4, 16 GiB): captured under load average 5-11 (other sessions; no concurrent KGLite build). No kglite source change since 0.21.8 (dependency updates only). vs accepted 0_21_3.json min median +6.2% over 43 cells with the controls shifted alike (cypher_match +9.4%, shortest_path +8.6%, var_length_1_8 +4.3%, khop3_in_list +4.2%, khop3_unwind +2.8%) and the untouched write path add_nodes +15.4%; vs 0_21_8 median -1.4%, worst +5.7%. Environmental offset, not code. bench-anchor passes (worst +15.4%). Reference stays 0_21_3.json.",
+      "evidence": "New release capture; awaiting control/measurement qualification.",
       "platform": "Darwin/arm64",
-      "sha256": "5643f021d143dc07e3bba9bb49d13a2010ff27ebe606ff43b68769c5559190df",
-      "status": "rejected"
+      "sha256": "b5b2b753f02221749f90c1a7f2edabdf906f8be3579762462dce22c4f0f68123",
+      "status": "pending"
     },
     "current.linux.json": {
       "evidence": "Verified released kglite==0.13.2 Linux/Python3.12 wheel and complete workload; provenance retained in kglite_baseline.",

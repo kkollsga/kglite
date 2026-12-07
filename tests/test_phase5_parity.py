@@ -97,11 +97,11 @@ def test_graph_copy_cow_correctness_mapped():
 #: Linux from the `kglite/kglite.abi3.so` member of the newest manylinux2014
 #: x86_64 wheel already on PyPI, whose file name and SHA-256 follow the table.
 BINARY_SIZE_BASELINES = {
-    "darwin": (31_880_544, "0.21.9"),  # host release build
-    "linux": (38_684_088, "0.21.8"),  # published manylinux2014 x86_64 wheel member
+    "darwin": (31_996_192, "0.21.10"),  # host release build
+    "linux": (38_889_656, "0.21.9"),  # published manylinux2014 x86_64 wheel member
 }
-LINUX_SIZE_WHEEL = "kglite-0.21.8-cp312-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
-LINUX_SIZE_WHEEL_SHA256 = "8393a9b584f724ec8a6f9dd306ad60c1f7acc6a70f6f924f43b5856b4ecf31a7"
+LINUX_SIZE_WHEEL = "kglite-0.21.9-cp312-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+LINUX_SIZE_WHEEL_SHA256 = "59b8f6c8a2e124aadfaded1cee2493e6b293ae45e34927c246e27d06092aa04a"
 
 
 @pytest.mark.binary_size
@@ -718,6 +718,14 @@ def test_binary_size_regression():
         unicode-general-category, boltr 0.4, the 19-crate cargo-deps group,
         rstar 0.14, wkt 0.15). Attribution inferred, not measured with cargo
         bloat.
+
+
+      - 0.21.10:       31,996,192 bytes (≈30.5 MB). +115 KB (+0.36%) from
+        multi-class ontology domain/range (#250), opt-in secondary-label
+        ontology rules (#251), shared tracking allocator (`kglite::api::memory`,
+        #252), consolidated engine/Python TLS + geo 0.34 (#253), and RustSec
+        dependency bumps (`calamine 0.40`, `serde_json 1.0.157`). Attribution
+        inferred, not measured with cargo bloat.
 
     Raising the baseline is a deliberate act — every bump should
     be accompanied by an updated growth note above. For a precise

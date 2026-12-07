@@ -2333,6 +2333,13 @@ def run_notify(
 #: Add an entry when a release removes or changes a public symbol; never edit
 #: an existing release's set to mean "the current release".
 BREAKING_SYMBOLS_BY_VERSION: dict[str, list[str]] = {
+    # 0.21.10 — ontology multi-endpoint & secondary-label opt-in: `ClassDecl`
+    # gained `applies_to: LabelScope` and `RelationshipDecl.{domain, range}`
+    # changed from `Option<String>` to `Option<EndpointSpec>`.
+    "0.21.10": [
+        "ClassDecl",
+        "RelationshipDecl",
+    ],
     # 0.21.8 — disk record handles: node/relationship reads return `RecordRef`,
     # `NodeView` lost Copy/Clone, and the read-pass guard API is removed.
     "0.21.8": [
