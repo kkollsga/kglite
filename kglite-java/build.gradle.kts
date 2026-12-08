@@ -225,7 +225,8 @@ tasks.jar {
     // The repo's licence travels inside the artifact, not only in the POM: the
     // JAR bundles compiled Rust, and a redistributor unpacking it has to find
     // the terms without going back to a URL.
-    from(File(workspaceRoot, "LICENSE-MIT"), File(workspaceRoot, "LICENSE-APACHE")) { into("META-INF") }
+    from(File(workspaceRoot, "LICENSE-MIT")) { into("META-INF") }
+    from(File(workspaceRoot, "LICENSE-APACHE")) { into("META-INF") }
 }
 
 // The test classpath carries the same tree, so `NativeLibraryTest` extracts
