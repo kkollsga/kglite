@@ -537,6 +537,73 @@ fn row_bookkeeping<'a>(
     }
 }
 
+/// Collect secondary labels added by `SetItem::Label` in `set` so earlier
+/// property assignments in the same `SET` clause pass `lock_schema()`.
+pub(super) fn collect_pending_set_labels<'a>(
+    graph: &DirGraph,
+    set: &'a crate::graph::languages::cypher::ast::SetClause,
+) -> HashMap<&'a str, Vec<&'a str>> {
+    let mut pending: HashMap<&'a str, Vec<&'a str>> = HashMap::new();
+    if !(graph.schema_locked && graph.ontology.has_any_label_classes()) {
+        return pending;
+    }
+    for item in &set.items {
+        if let crate::graph::languages::cypher::ast::SetItem::Label {
+            variable, label, ..
+        } = item
+        {
+            pending
+                .entry(variable.as_str())
+                .or_default()
+                .push(label.as_str());
+        }
+    }
+    pending
+}
+
+/// Record ontology write-gate touches after a secondary label is added to `node_idx`.
+pub(super) fn note_ontology_for_label_add(graph: &mut DirGraph, node_idx: NodeIndex) {
+    if graph.ontology.has_any_label_classes() {
+        graph.note_ontology_touch(node_idx);
+        graph.note_tx_node_created(node_idx);
+    }
+    if graph.ontology_rel_gate && graph.ontology.has_secondary_label_rules() {
+        let outgoing: Vec<petgraph::graph::EdgeIndex> = graph
+            .graph
+            .edges_directed(node_idx, petgraph::Direction::Outgoing)
+            .map(|er| er.id())
+            .collect();
+        for edge_idx in outgoing {
+            graph.note_ontology_edge_touch(edge_idx);
+        }
+    }
+}
+
+/// Record ontology write-gate touches after a secondary label is removed from `node_idx`.
+pub(super) fn note_ontology_for_label_remove(graph: &mut DirGraph, node_idx: NodeIndex) {
+    if !graph.ontology.has_secondary_label_rules() {
+        return;
+    }
+    if graph.ontology_tx_gate {
+        graph.note_tx_node_created(node_idx);
+    }
+    if graph.ontology_rel_gate {
+        let incident: Vec<petgraph::graph::EdgeIndex> = graph
+            .graph
+            .edges_directed(node_idx, petgraph::Direction::Outgoing)
+            .chain(
+                graph
+                    .graph
+                    .edges_directed(node_idx, petgraph::Direction::Incoming),
+            )
+            .map(|er| er.id())
+            .collect();
+        for edge_idx in incident {
+            graph.note_ontology_edge_touch(edge_idx);
+        }
+    }
+}
+
 #[cfg(test)]
 #[path = "set_row_index_visibility_tests.rs"]
 mod index_visibility_tests;

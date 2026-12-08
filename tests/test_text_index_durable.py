@@ -50,7 +50,7 @@ assert g.cypher("MATCH (n:Doc) WHERE text_bm25(n, 'body', 'fox') > 0 RETURN n.id
     )
     assert not (tmp_path / "app.kgl").exists()
     wal = (tmp_path / "app.kgl-wal").read_bytes()
-    assert wal[:5] == b"KWAL\x0d", "a log carrying text-index ops is WAL format 13 (current)"
+    assert wal[:5] == b"KWAL\x0e", "a log carrying text-index ops is WAL format 14 (current)"
 
     g = kglite.open(str(tmp_path / "app.kgl"), durable=True)
     assert g.has_text_index("Doc", "body")

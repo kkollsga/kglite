@@ -1780,7 +1780,7 @@ fn execute_set_items(
     // Statement-scoped memo: everything a row's bookkeeping asks that is
     // constant across the statement's rows (see `set_row::SetMemos`).
     let mut memos = SetMemos::default();
-    let pending_by_var = collect_pending_set_labels(graph, set);
+    let pending_by_var = super::set_row::collect_pending_set_labels(graph, set);
 
     execute_set_items_with_pending(
         graph,
@@ -1796,28 +1796,6 @@ fn execute_set_items(
     stamp_edge_provenance(graph, &edges_to_stamp);
 
     Ok(())
-}
-
-fn collect_pending_set_labels<'a>(
-    graph: &DirGraph,
-    set: &'a SetClause,
-) -> HashMap<&'a str, Vec<&'a str>> {
-    let mut pending: HashMap<&'a str, Vec<&'a str>> = HashMap::new();
-    if !(graph.schema_locked && graph.ontology.has_any_label_classes()) {
-        return pending;
-    }
-    for item in &set.items {
-        if let SetItem::Label {
-            variable, label, ..
-        } = item
-        {
-            pending
-                .entry(variable.as_str())
-                .or_default()
-                .push(label.as_str());
-        }
-    }
-    pending
 }
 
 fn execute_set_items_with_pending<'a>(
@@ -2029,20 +2007,7 @@ fn set_node_label(
     let key = graph.interner.get_or_intern(label);
     if graph.add_node_label(node_idx, key) {
         bound_writes.node_label(graph, node_idx, label);
-        if graph.ontology.has_any_label_classes() {
-            graph.note_ontology_touch(node_idx);
-            graph.note_tx_node_created(node_idx);
-        }
-        if graph.ontology_rel_gate && graph.ontology.has_secondary_label_rules() {
-            let outgoing: Vec<petgraph::graph::EdgeIndex> = graph
-                .graph
-                .edges_directed(node_idx, petgraph::Direction::Outgoing)
-                .map(|er| er.id())
-                .collect();
-            for edge_idx in outgoing {
-                graph.note_ontology_edge_touch(edge_idx);
-            }
-        }
+        super::set_row::note_ontology_for_label_add(graph, node_idx);
         stats.properties_set += 1;
         // A label add is a modification — bump `updated_at` if the node's type
         // opted in (same post-loop stamp as a property SET).
@@ -2298,10 +2263,7 @@ fn execute_remove(
                     enforce_node_write_scope(graph, node_idx)?;
                     let key = graph.interner.get_or_intern(label);
                     if graph.remove_node_label(node_idx, key)? {
-                        if graph.ontology_tx_gate && graph.ontology.has_secondary_label_rules() {
-                            graph.note_tx_node_created(node_idx);
-                        }
-                        note_incident_edges_for_label_remove(graph, node_idx);
+                        super::set_row::note_ontology_for_label_remove(graph, node_idx);
                         stats.properties_removed += 1;
                     }
                 }
@@ -2311,25 +2273,6 @@ fn execute_remove(
     }
 
     Ok(())
-}
-
-fn note_incident_edges_for_label_remove(graph: &mut DirGraph, node_idx: NodeIndex) {
-    if !(graph.ontology_rel_gate && graph.ontology.has_secondary_label_rules()) {
-        return;
-    }
-    let incident: Vec<petgraph::graph::EdgeIndex> = graph
-        .graph
-        .edges_directed(node_idx, petgraph::Direction::Outgoing)
-        .chain(
-            graph
-                .graph
-                .edges_directed(node_idx, petgraph::Direction::Incoming),
-        )
-        .map(|er| er.id())
-        .collect();
-    for edge_idx in incident {
-        graph.note_ontology_edge_touch(edge_idx);
-    }
 }
 
 fn execute_merge(

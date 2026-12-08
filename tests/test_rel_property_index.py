@@ -300,7 +300,7 @@ g.cypher("MATCH ()-[r:ACTED {rid: 'a'}]->() SET r.rid = 'a2'")
 """,
     )
     wal = (tmp_path / "app.kgl-wal").read_bytes()
-    assert wal[:5] == b"KWAL\x0d", "a log carrying a relationship index declaration is WAL format 13"
+    assert wal[:5] == b"KWAL\x0e", "a log carrying a relationship index declaration is WAL format 14"
     g = kglite.open(str(tmp_path / "app.kgl"), durable=True)
     names = [
         row["name"]

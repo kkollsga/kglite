@@ -129,8 +129,8 @@
     {
       "path": "crates/kglite/src/graph/languages/cypher/executor/match_clause/fused_match.rs",
       "qualified_name": "crate::CypherExecutor<'a>::execute_fused_match_return_aggregate",
-      "lines": 855,
-      "branches": 136,
+      "lines": 846,
+      "branches": 135,
       "nesting": 7
     },
     {

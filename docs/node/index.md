@@ -375,9 +375,11 @@ A function that throws, rejects, returns the wrong shape or the wrong width fail
 - **Deadlock limit.** A pool thread waits for each call. An embedder that itself awaits queries on the same graph, while every pool thread is waiting on embedders, cannot finish. The call ends after `timeoutMs` with an error. Keep the function free of graph calls.
 - **No synchronous path.** Embedding never runs on the JavaScript thread. Code that would reach it there fails with an error instead of hanging.
 
-## Memory stats
+## Memory and storage maintenance
 
-`memoryStats()` returns process-wide Rust-heap counters: `{ currentBytes, peakBytes, totalAllocs }`. It tracks allocations through the Rust global allocator only; V8's heap is separate. Call `resetMemoryPeak()` to reset `peakBytes` to the current live byte count.
+`memoryStats()` returns process-wide Rust-heap counters: `{ currentBytes, peakBytes, totalAllocs }`. It tracks allocations through the Rust global allocator only; V8's heap is separate. Call `resetMemoryPeak()` to reset `peakBytes` to the current live byte count, and `trimMemory()` to force mimalloc to return freed pages to the OS (`mi_collect(true)`). Engine bulk I/O seams (`open`, `checkpoint`, `backup`) also trim transient buffers automatically.
+
+`await graph.graphInfo()` returns storage-health counts (`nodeCount`, `nodeTombstones`, `edgeCount`, `edgeTombstones`, `fragmentationRatio`, `columnarTotalRows`, `columnarLiveRows`, `columnarHeapBytes`, `columnarIsMapped`, `edgesMapped`). Call `await graph.vacuum()` on a writable graph to reclaim tombstones and orphaned columnar rows (`{ nodesRemapped, tombstonesRemoved, edgeTombstonesRemoved, columnarRebuilt }`).
 
 ## Not in version 1
 

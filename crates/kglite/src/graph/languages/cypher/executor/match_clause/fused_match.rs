@@ -556,18 +556,7 @@ impl<'a> CypherExecutor<'a> {
                         )?);
                     }
                 }
-                let lookup_key =
-                    crate::graph::core::filtering::canonical_distinct_keys(&key_scratch);
-                if let Some(&group_idx) = group_index.get(&lookup_key) {
-                    groups[group_idx].2 = groups[group_idx]
-                        .2
-                        .checked_add(match_count)
-                        .ok_or("count overflow while merging property groups")?;
-                } else {
-                    let group_idx = groups.len();
-                    group_index.insert(lookup_key, group_idx);
-                    groups.push((key_scratch.clone(), node_idx, match_count));
-                }
+                merge_property_group(&mut group_index, &mut groups, &key_scratch, node_idx, match_count)?;
             }
 
             if let Some(&(_, descending, limit)) = top_k.as_ref() {
@@ -2481,4 +2470,25 @@ fn collect_fused_group_keys(
         group_keys.push(node_idx);
     }
     (group_keys, multiplicity)
+}
+
+fn merge_property_group(
+    group_index: &mut rustc_hash::FxHashMap<Vec<Value>, usize>,
+    groups: &mut Vec<(Vec<Value>, NodeIndex, i64)>,
+    key_scratch: &[Value],
+    node_idx: NodeIndex,
+    match_count: i64,
+) -> Result<(), String> {
+    let lookup_key = crate::graph::core::filtering::canonical_distinct_keys(key_scratch);
+    if let Some(&group_idx) = group_index.get(&lookup_key) {
+        groups[group_idx].2 = groups[group_idx]
+            .2
+            .checked_add(match_count)
+            .ok_or("count overflow while merging property groups")?;
+    } else {
+        let group_idx = groups.len();
+        group_index.insert(lookup_key, group_idx);
+        groups.push((key_scratch.to_vec(), node_idx, match_count));
+    }
+    Ok(())
 }

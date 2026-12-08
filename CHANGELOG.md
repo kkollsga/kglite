@@ -9,6 +9,26 @@ before upgrading.
 
 ## [Unreleased]
 
+### Added
+
+- **Node.js allocator trimming and storage maintenance (`kglite-node`).** `kglite-node` now registers mimalloc release hooks for engine I/O seams (`open`, `checkpoint`, `backup`), exports `trimMemory()` to return freed Rust-heap pages to the OS, and adds `graph.graphInfo()` and `graph.vacuum()` for tombstone/fragmentation inspection and compaction.
+
+### Changed
+
+- **Node.js `Transaction.commit()` now resolves to `{ warnings: string[] }`** (`CommitResult`) instead of `void`, surfacing `warn`-level end-of-transaction ontology findings (existing `await tx.commit()` callers remain compatible).
+- **WAL format bumped from v13 to v14** to add `SetManagedLabels` (tag 25) so materialized ontology `managed_labels` state survives crash recovery without a checkpoint. Logs written by v2–v13 remain readable.
+
+### Fixed
+
+- **`DISTINCT`, `GROUP BY`, aggregates, set operations, window functions, and `UNIQUE`/`NODE KEY` constraints treat engine-assigned `UniqueId` and equal explicit `Int64` values as identical (#262).** Normalizes `UniqueId(u)` to `Int64(u)` (recursively in lists and maps, keeping `Int64(1)` and `Float64(1.0)` distinct) across `RETURN DISTINCT`, materialized/streaming/fused grouping, `count`/`collect`/`sum`/`mode` `DISTINCT`, `UNION`/`INTERSECT`/`EXCEPT`, `db.property_uniqueness`, window `PARTITION BY`/`rank()`/`dense_rank()`, and node/relationship `UNIQUE` and `NODE KEY` checks. In `kglite-node`, `Value::UniqueId` now also respects `integers: 'bigint'`. Reported by @cognite-fholm.
+- **WAL replay and unseeded saves preserve `next_auto_id` and materialized ontology state.** WAL replay now advances `next_auto_id` past deleted/reset explicit IDs and restores `managed_labels` (`materialize_ontology` / `dematerialize_ontology` / `Open` downgrades). `observe_explicit_id` and `seed_next_auto_id` now recognize integral `Float64` IDs, and saving a graph whose explicit high ID was deleted without seeding `next_auto_id()` no longer drops the watermark.
+- **Secondary-label ontology exemptions, `by_source` contracts, and `SET` ordering under `lock_schema()`.** Removing an `exempt` secondary label (`REMOVE n:Draft` / `REMOVE n:Legacy`) or adding a `by_source` secondary label (`SET n:Historical`) now triggers must-exist and incident-edge checks even on `primary_only` ontologies. Under `lock_schema()`, `SET n.prop = val, n:AnyLabelClass` and `SET n += {...}, n:AnyLabelClass` now accept properties declared on the `applies_to: "any_label"` class added in the same `SET` clause.
+- **Node.js lifecycle, concurrency, and value-boundary hardening (`kglite-node`).**
+  - `Graph.close()` now retires the session before dropping the writer lease, waits for in-flight `backup()` calls, and closes open `RowStream`s; `executeRead` drops its `Arc<Session>` immediately after taking a snapshot.
+  - Background auto-checkpoints are now single-flight, panic-safe (no `close()` deadlock), and update `last_checkpoint` monotonically.
+  - Failed `Transaction.commit()` no longer marks the transaction as committed, and `Transaction.rollback()` bypasses `QueueFull` so `graph.transaction()` never masks callback errors under load.
+  - `is_plain_object` now accepts cross-realm plain objects (Jest / `node:vm`), `Time`/`ZonedDateTime` constructors no longer overflow on `i32::MIN` offsets, pre-aborted `AbortSignal`s preserve `signal.reason` as `error.cause`, `onQueueFull: 'wait'` is respected by `backup()`/`declareOntology()`/`clearOntology()`/`stream().next()`, and `SaveError::Refused`/`LogOpenFailure::Refused` map to `InvalidArgument`.
+
 ## [0.21.11] - 2026-12-07
 
 ### Fixed
