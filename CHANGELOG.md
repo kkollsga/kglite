@@ -15,6 +15,7 @@ before upgrading.
 
 ### Changed
 
+- **Dual-licensed the workspace under `MIT OR Apache-2.0` (#264).** Replaces `LICENSE` with `LICENSE-MIT` and `LICENSE-APACHE` across all Rust crates, Python wheels, npm packages, and Maven artifacts, and adds the standard Rust dual-license contribution clause to `README.md` and `CONTRIBUTING.md`.
 - **Node.js `Transaction.commit()` now resolves to `{ warnings: string[] }`** (`CommitResult`) instead of `void`, surfacing `warn`-level end-of-transaction ontology findings (existing `await tx.commit()` callers remain compatible).
 - **WAL format bumped from v13 to v14** to add `SetManagedLabels` (tag 25) so materialized ontology `managed_labels` state survives crash recovery without a checkpoint. Logs written by v2–v13 remain readable.
 
