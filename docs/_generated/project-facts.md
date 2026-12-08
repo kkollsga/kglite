@@ -6,7 +6,7 @@ Regenerate with `python scripts/render_docs_facts.py`. CI checks this file for d
 
 ## Workspace
 
-- Shared package version: `0.21.11`
+- Shared package version: `0.21.12`
 - Workspace crates:
   - `kglite` — `crates/kglite/Cargo.toml`
   - `kglite-bolt-server` — `crates/kglite-bolt-server/Cargo.toml`
@@ -59,8 +59,8 @@ Regenerate with `python scripts/render_docs_facts.py`. CI checks this file for d
 
 ## Current tracked benchmark capture
 
-- Captured: `2026-12-07T22:13:26.297316+00:00`
-- Source commit: `003655861718f09cba1ea72e74e9ea81e9105366` (dirty: `true`)
+- Captured: `2026-12-08T12:32:52.597302+00:00`
+- Source commit: `1920dadf315d21d37645055b777268a344b8d496` (dirty: `true`)
 - Platform: `Darwin 27.0.0 arm64`
 - CPU: `Apple M4`
 - Python: `CPython 3.14.3`

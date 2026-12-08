@@ -719,7 +719,7 @@ dependencies = [
 
 [[package]]
 name = "kglite"
-version = "0.21.11"
+version = "0.21.12"
 dependencies = [
  "bzip2",
  "chrono",

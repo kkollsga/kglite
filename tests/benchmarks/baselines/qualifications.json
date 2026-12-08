@@ -240,6 +240,12 @@
       "sha256": "45a8606aba5ab3f0d7f5d923bfed17bcd88d776dab381ef86b9726bde204a5c4",
       "status": "pending"
     },
+    "0_21_12.json": {
+      "evidence": "New release capture; awaiting control/measurement qualification.",
+      "platform": "Darwin/arm64",
+      "sha256": "8fb8dfd15491683871a28b1b84e836c65f3275207850772df556d12418af8190",
+      "status": "pending"
+    },
     "0_21_2.json": {
       "evidence": "0.21.2 release capture 2026-10-24 14:40-14:46, load 3.8-5.6 (not idle); vs 0_21_1 min: median +2.5%, worst +9.0% scan_under_held_overlay_after_deletes, no cell >+20%; uniform shift with no engine change on those paths (release touched planner window bail, embeddings idle path, ontology, diagnostics)",
       "platform": "Darwin/arm64",
@@ -291,7 +297,7 @@
     "current.json": {
       "evidence": "New release capture; awaiting control/measurement qualification.",
       "platform": "Darwin/arm64",
-      "sha256": "45a8606aba5ab3f0d7f5d923bfed17bcd88d776dab381ef86b9726bde204a5c4",
+      "sha256": "8fb8dfd15491683871a28b1b84e836c65f3275207850772df556d12418af8190",
       "status": "pending"
     },
     "current.linux.json": {

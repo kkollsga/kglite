@@ -9,6 +9,8 @@ before upgrading.
 
 ## [Unreleased]
 
+## [0.21.12] - 2026-12-08
+
 ### Added
 
 - **Node.js allocator trimming and storage maintenance (`kglite-node`).** `kglite-node` now registers mimalloc release hooks for engine I/O seams (`open`, `checkpoint`, `backup`), exports `trimMemory()` to return freed Rust-heap pages to the OS, and adds `graph.graphInfo()` and `graph.vacuum()` for tombstone/fragmentation inspection and compaction.
