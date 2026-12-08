@@ -340,7 +340,7 @@ impl DirGraph {
     /// trusting the bucket. Closure-explained adds (the materializer, the
     /// write-path maintenance) leave the state alone.
     fn note_manual_add_on_managed(&mut self, idx: NodeIndex, label: InternedKey) {
-        if self.managed_labels.is_empty() {
+        if self.managed_labels.is_empty() || self.suppress_ontology_stamp {
             return;
         }
         let Some(name) = self.interner.try_resolve(label) else {

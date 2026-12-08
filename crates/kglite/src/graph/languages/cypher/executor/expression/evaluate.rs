@@ -525,8 +525,10 @@ impl<'a> CypherExecutor<'a> {
         // the whole list per access. Evaluating the index first keeps this
         // decision cheap (the index is usually a variable/literal integer).
         let index = self.evaluate_expression(index, row)?;
-        let Value::Int64(integer_index) = index else {
-            return subscript_value(&self.evaluate_expression(expression, row)?, &index);
+        let integer_index = match index {
+            Value::Int64(n) => n,
+            Value::UniqueId(u) => i64::from(u),
+            _ => return subscript_value(&self.evaluate_expression(expression, row)?, &index),
         };
 
         // Borrow the container when its shape allows it (a projected variable,
@@ -714,6 +716,10 @@ impl<'a> CypherExecutor<'a> {
         match value {
             Value::Int64(index) => {
                 let index = if index < 0 { len + index } else { index };
+                Ok(index.clamp(0, len) as usize)
+            }
+            Value::UniqueId(u) => {
+                let index = i64::from(u);
                 Ok(index.clamp(0, len) as usize)
             }
             _ => Err(format!("Slice {name} must be integer, got {value:?}")),

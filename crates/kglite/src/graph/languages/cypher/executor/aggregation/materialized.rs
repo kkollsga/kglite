@@ -136,12 +136,13 @@ impl<'a> CypherExecutor<'a> {
                 })
                 .collect();
 
-            let lookup_key = crate::graph::core::filtering::canonical_distinct_keys(&resolved_key);
-            if let Some(&idx) = group_index_map.get(&lookup_key) {
+            let lookup_key =
+                crate::graph::core::filtering::canonical_distinct_keys_slice(&resolved_key);
+            if let Some(&idx) = group_index_map.get(&*lookup_key) {
                 groups[idx].1.extend(row_indices);
             } else {
                 let idx = groups.len();
-                group_index_map.insert(lookup_key, idx);
+                group_index_map.insert(lookup_key.into_owned(), idx);
                 groups.push((resolved_key, row_indices));
             }
         }
@@ -298,7 +299,8 @@ impl<'a> CypherExecutor<'a> {
         for (row_idx, row) in rows.iter().enumerate() {
             self.check_interrupt_periodic(row_idx)?;
             let key_parts = self.surrogate_key_for_row(row, strategies, folded_group_exprs)?;
-            if let Some(&idx) = surrogate_index.get(&key_parts) {
+            let lookup_parts = canonical_surrogate_key(&key_parts);
+            if let Some(&idx) = surrogate_index.get(&*lookup_parts) {
                 surrogate_groups[idx].1.push(row_idx);
             } else {
                 if let Some(cap) = surrogate_cap {
@@ -309,7 +311,7 @@ impl<'a> CypherExecutor<'a> {
                     }
                 }
                 let idx = surrogate_groups.len();
-                surrogate_index.insert(key_parts.clone(), idx);
+                surrogate_index.insert(lookup_parts.into_owned(), idx);
                 surrogate_groups.push((key_parts, vec![row_idx]));
             }
         }
@@ -1378,6 +1380,34 @@ impl<'a> CypherExecutor<'a> {
             .unwrap_or(Value::Null);
         Ok(winner)
     }
+}
+
+/// Normalize `GroupKeyPart::Resolved` values for surrogate-map probing so
+/// `UniqueId(n)` and `Int64(n)` hit the same surrogate slot even under
+/// `LIMIT`-capped grouping (`surrogate_cap`). Borrows without allocating when
+/// no resolved key part contains a `UniqueId`.
+#[inline]
+fn canonical_surrogate_key(
+    parts: &[GroupKeyPart],
+) -> std::borrow::Cow<'_, [GroupKeyPart]> {
+    let needs_canon = parts.iter().any(|p| match p {
+        GroupKeyPart::Resolved(v) => crate::graph::core::filtering::contains_unique_id(v),
+        GroupKeyPart::NodeProp(_) => false,
+    });
+    if !needs_canon {
+        return std::borrow::Cow::Borrowed(parts);
+    }
+    std::borrow::Cow::Owned(
+        parts
+            .iter()
+            .map(|p| match p {
+                GroupKeyPart::NodeProp(idx) => GroupKeyPart::NodeProp(*idx),
+                GroupKeyPart::Resolved(v) => GroupKeyPart::Resolved(
+                    crate::graph::core::filtering::canonical_distinct_key(v.clone()),
+                ),
+            })
+            .collect(),
+    )
 }
 
 /// Fold `val` into the running extremum under the total cross-type order

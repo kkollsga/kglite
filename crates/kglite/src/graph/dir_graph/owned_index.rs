@@ -174,8 +174,21 @@ impl DirGraph {
             if let Some(found) = idx_map.get(probe).and_then(|m| pick_member(m)) {
                 return Some(found);
             }
-            let alt = crate::graph::core::filtering::alt_int_value_spelling(probe)?;
-            idx_map.get(&alt).and_then(|m| pick_member(m))
+            if let Some(alt) = crate::graph::core::filtering::alt_int_value_spelling(probe) {
+                return idx_map.get(&alt).and_then(|m| pick_member(m));
+            }
+            // Nested List/Map values can embed UniqueId(n) vs Int64(n) at any
+            // depth; fall back to canonical comparison only for containers.
+            if matches!(probe, Value::List(_) | Value::Map(_)) {
+                let canon = crate::graph::core::filtering::canonical_distinct_key_ref(probe);
+                return idx_map.iter().find_map(|(k, m)| {
+                    (matches!(k, Value::List(_) | Value::Map(_))
+                        && crate::graph::core::filtering::canonical_distinct_key_ref(k) == canon)
+                        .then(|| pick_member(m))
+                        .flatten()
+                });
+            }
+            None
         };
 
         // The single-property case is the hot one (every CREATE and SET on a

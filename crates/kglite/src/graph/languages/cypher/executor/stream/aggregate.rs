@@ -489,7 +489,8 @@ pub fn apply<'q>(
             })
             .collect::<Result<_, String>>()?;
 
-        let group_idx = match surrogate_index.get(&key_parts) {
+        let lookup_parts = canonical_surrogate_key(&key_parts);
+        let group_idx = match surrogate_index.get(&*lookup_parts) {
             Some(&idx) => idx,
             None => {
                 if let Some(cap) = surrogate_cap {
@@ -497,35 +498,26 @@ pub fn apply<'q>(
                         continue;
                     }
                 }
-                let resolved: Vec<Value> = key_parts
-                    .iter()
-                    .enumerate()
-                    .map(|(slot, part)| match part {
-                        GroupKeyPart::NodeProp(idx) => resolved_node_props
-                            .entry((*idx, slot))
-                            .or_insert_with(|| {
-                                executor
-                                    .resolve_node_prop_for_group(*idx, &folded_group_exprs[slot])
-                            })
-                            .clone(),
-                        GroupKeyPart::Resolved(v) => v.clone(),
-                    })
-                    .collect();
-                let hash_key = crate::graph::core::filtering::canonical_distinct_keys(&resolved);
-                let idx = match group_index_map.get(&hash_key) {
+                let resolved = resolve_group_key_parts(
+                    &key_parts,
+                    &mut resolved_node_props,
+                    executor,
+                    &folded_group_exprs,
+                );
+                let hash_key =
+                    crate::graph::core::filtering::canonical_distinct_keys_slice(&resolved);
+                let idx = match group_index_map.get(&*hash_key) {
                     Some(&idx) => idx,
                     None => {
                         let idx = groups.len();
                         let mut acc = GroupAcc::new(specs);
-                        // Capture this first row's bindings for every variable
-                        // the grouping keys read.
                         carry_group_bindings(&carried_vars, &row, &mut acc.carried);
-                        group_index_map.insert(hash_key, idx);
+                        group_index_map.insert(hash_key.into_owned(), idx);
                         groups.push((resolved, acc));
                         idx
                     }
                 };
-                surrogate_index.insert(key_parts, idx);
+                surrogate_index.insert(lookup_parts.into_owned(), idx);
                 idx
             }
         };
@@ -692,6 +684,48 @@ fn is_matched_binding(expr: &Expression, row: &ResultRow) -> bool {
 }
 
 // ---- Local helpers ---------------------------------------------------------
+
+fn canonical_surrogate_key(parts: &[GroupKeyPart]) -> std::borrow::Cow<'_, [GroupKeyPart]> {
+    let needs_canon = parts.iter().any(|p| match p {
+        GroupKeyPart::Resolved(v) => crate::graph::core::filtering::contains_unique_id(v),
+        GroupKeyPart::NodeProp(_) => false,
+    });
+    if !needs_canon {
+        return std::borrow::Cow::Borrowed(parts);
+    }
+    std::borrow::Cow::Owned(
+        parts
+            .iter()
+            .map(|p| match p {
+                GroupKeyPart::NodeProp(idx) => GroupKeyPart::NodeProp(*idx),
+                GroupKeyPart::Resolved(v) => GroupKeyPart::Resolved(
+                    crate::graph::core::filtering::canonical_distinct_key(v.clone()),
+                ),
+            })
+            .collect(),
+    )
+}
+
+fn resolve_group_key_parts(
+    key_parts: &[GroupKeyPart],
+    resolved_node_props: &mut HashMap<(petgraph::graph::NodeIndex, usize), Value>,
+    executor: &CypherExecutor<'_>,
+    folded_group_exprs: &[Expression],
+) -> Vec<Value> {
+    key_parts
+        .iter()
+        .enumerate()
+        .map(|(slot, part)| match part {
+            GroupKeyPart::NodeProp(idx) => resolved_node_props
+                .entry((*idx, slot))
+                .or_insert_with(|| {
+                    executor.resolve_node_prop_for_group(*idx, &folded_group_exprs[slot])
+                })
+                .clone(),
+            GroupKeyPart::Resolved(v) => v.clone(),
+        })
+        .collect()
+}
 
 /// Permissive `Value -> f64` coercion mirroring `helpers::value_to_f64`.
 /// Defined locally to keep this module independent of the helpers module's

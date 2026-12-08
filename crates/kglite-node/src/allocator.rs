@@ -6,7 +6,7 @@
 //! bulk-I/O seams (`open`, `checkpoint`, `backup`) need release hooks registered
 //! here to return transient decode/serialisation buffers to the OS promptly.
 
-use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use std::sync::Mutex;
 
 extern "C" {
     /// `void mi_collect(bool force)`.
@@ -20,8 +20,15 @@ extern "C" {
 /// `mi_option_purge_delay` in the vendored mimalloc v2 `mi_option_e`.
 const MI_OPTION_PURGE_DELAY: i32 = 15;
 
-static OPEN_SCOPES: AtomicU64 = AtomicU64::new(0);
-static SAVED_PURGE_DELAY: AtomicI64 = AtomicI64::new(0);
+struct ScopeState {
+    open_scopes: u64,
+    saved_purge_delay: std::os::raw::c_long,
+}
+
+static SCOPE_STATE: Mutex<ScopeState> = Mutex::new(ScopeState {
+    open_scopes: 0,
+    saved_purge_delay: 0,
+});
 
 /// Wire engine `ReleaseScope`s (load, save, checkpoint, backup) to mimalloc's
 /// purge-delay drop and forced collect.
@@ -33,27 +40,34 @@ pub(crate) fn register_release_hooks() {
 }
 
 fn begin_scope() {
-    if OPEN_SCOPES.fetch_add(1, Ordering::SeqCst) == 0 {
+    let mut state = SCOPE_STATE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if state.open_scopes == 0 {
         // SAFETY: mimalloc's public option API is thread-safe and takes plain integers.
         unsafe {
-            SAVED_PURGE_DELAY.store(
-                mi_option_get(MI_OPTION_PURGE_DELAY) as i64,
-                Ordering::SeqCst,
-            );
+            state.saved_purge_delay = mi_option_get(MI_OPTION_PURGE_DELAY);
             mi_option_set(MI_OPTION_PURGE_DELAY, 0);
         }
     }
+    state.open_scopes += 1;
 }
 
 fn end_scope() {
-    // SAFETY: mimalloc's option and collect entry points are thread-safe.
-    unsafe {
-        if OPEN_SCOPES.fetch_sub(1, Ordering::SeqCst) == 1 {
-            mi_option_set(
-                MI_OPTION_PURGE_DELAY,
-                SAVED_PURGE_DELAY.load(Ordering::SeqCst) as _,
-            );
+    {
+        let mut state = SCOPE_STATE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.open_scopes = state.open_scopes.saturating_sub(1);
+        if state.open_scopes == 0 {
+            // SAFETY: mimalloc's public option API is thread-safe.
+            unsafe {
+                mi_option_set(MI_OPTION_PURGE_DELAY, state.saved_purge_delay);
+            }
         }
+    }
+    // SAFETY: `mi_collect` is mimalloc's public thread-safe maintenance entry point.
+    unsafe {
         mi_collect(true);
     }
 }

@@ -143,6 +143,19 @@ test('cross-realm plain objects work in params and declareOntology', async (t) =
     graph.executeRead('RETURN $m', { m: vmMap }),
     (e) => e.code === 'InvalidArgument',
   );
+
+  // 1-hop null-prototype chain (custom class or Object.create(Object.create(null))) must be rejected
+  const twoHop = Object.create(Object.create(null));
+  await assert.rejects(
+    graph.executeRead('RETURN $m', { m: twoHop }),
+    (e) => e.code === 'InvalidArgument',
+  );
+  class NullProtoClass {}
+  Object.setPrototypeOf(NullProtoClass.prototype, null);
+  await assert.rejects(
+    graph.executeRead('RETURN $m', { m: new NullProtoClass() }),
+    (e) => e.code === 'InvalidArgument',
+  );
 });
 
 test('i32::MIN offsetSeconds rejects cleanly with InvalidArgument', () => {

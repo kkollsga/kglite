@@ -1322,6 +1322,7 @@ pub(in crate::graph::languages::cypher) fn subscript_value(
 ) -> Result<Value, String> {
     match (index, container) {
         (Value::Int64(index), _) => index_into_value(container, *index),
+        (Value::UniqueId(u), _) => index_into_value(container, i64::from(*u)),
         (Value::Null, _) | (Value::String(_), Value::Null) => Ok(Value::Null),
         (Value::String(key), Value::Map(_) | Value::Node(_) | Value::Relationship(_)) => {
             Ok(map_subscript(container, key))
@@ -1698,6 +1699,7 @@ pub(super) fn to_integer(val: &Value) -> Value {
 pub(super) fn as_i64(val: &Value) -> Result<i64, String> {
     match val {
         Value::Int64(n) => Ok(*n),
+        Value::UniqueId(u) => Ok(i64::from(*u)),
         Value::Float64(f) => Ok(*f as i64),
         Value::String(s) => s
             .parse::<i64>()

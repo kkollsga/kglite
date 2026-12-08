@@ -122,14 +122,16 @@ impl<'a> CypherExecutor<'a> {
                 key_scratch.push(self.evaluate_expression(&item.expression, row)?);
             }
 
-            let lookup_key = crate::graph::core::filtering::canonical_distinct_keys(&key_scratch);
-            match group_index.get(lookup_key.as_slice()) {
+            let lookup_key =
+                crate::graph::core::filtering::canonical_distinct_keys_slice(&key_scratch);
+            match group_index.get(&*lookup_key) {
                 Some(&gi) => {
                     groups[gi].star_count += star_count;
                     groups[gi].match_count += match_count;
                 }
                 None => {
-                    group_index.insert(lookup_key, groups.len());
+                    let owned_key = lookup_key.into_owned();
+                    group_index.insert(owned_key, groups.len());
                     groups.push(GroupedOptionalCount {
                         key_values: std::mem::take(&mut key_scratch),
                         star_count,
@@ -2479,15 +2481,15 @@ fn merge_property_group(
     node_idx: NodeIndex,
     match_count: i64,
 ) -> Result<(), String> {
-    let lookup_key = crate::graph::core::filtering::canonical_distinct_keys(key_scratch);
-    if let Some(&group_idx) = group_index.get(&lookup_key) {
+    let lookup_key = crate::graph::core::filtering::canonical_distinct_keys_slice(key_scratch);
+    if let Some(&group_idx) = group_index.get(&*lookup_key) {
         groups[group_idx].2 = groups[group_idx]
             .2
             .checked_add(match_count)
             .ok_or("count overflow while merging property groups")?;
     } else {
         let group_idx = groups.len();
-        group_index.insert(lookup_key, group_idx);
+        group_index.insert(lookup_key.into_owned(), group_idx);
         groups.push((key_scratch.to_vec(), node_idx, match_count));
     }
     Ok(())

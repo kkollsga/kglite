@@ -257,11 +257,12 @@ impl CypherExecutor<'_> {
             }
             row.node_bindings.insert(var.to_string(), node);
             let key = self.evaluate_expression(&group.key, &row)?;
-            let lookup_key = crate::graph::core::filtering::canonical_distinct_key(key.clone());
-            match slots.get(&lookup_key) {
+            let lookup_key = crate::graph::core::filtering::canonical_distinct_key_ref(&key);
+            match slots.get(lookup_key.as_ref()) {
                 Some(&slot) => groups[slot].1.push(node),
                 None => {
-                    slots.insert(lookup_key, groups.len());
+                    let owned_key = lookup_key.into_owned();
+                    slots.insert(owned_key, groups.len());
                     groups.push((key, vec![node]));
                 }
             }
@@ -346,11 +347,12 @@ impl CypherExecutor<'_> {
             let paths = before[&node].checked_mul(after[&node]).ok_or(RANGE_ERROR)?;
             row.node_bindings.insert(var.to_string(), node);
             let key = self.evaluate_expression(&group.key, &row)?;
-            let lookup_key = crate::graph::core::filtering::canonical_distinct_key(key.clone());
-            if let Some(&slot) = slots.get(&lookup_key) {
+            let lookup_key = crate::graph::core::filtering::canonical_distinct_key_ref(&key);
+            if let Some(&slot) = slots.get(lookup_key.as_ref()) {
                 groups[slot].1 = groups[slot].1.checked_add(paths).ok_or(RANGE_ERROR)?;
             } else {
-                slots.insert(lookup_key, groups.len());
+                let owned_key = lookup_key.into_owned();
+                slots.insert(owned_key, groups.len());
                 groups.push((key, paths, node));
             }
         }

@@ -314,3 +314,24 @@ fn locked_schema_accepts_set_property_before_any_label_in_same_clause() {
         "schema lock must still reject undeclared properties: {err}"
     );
 }
+
+#[test]
+fn vacuum_after_reload_preserves_deleted_auto_id_monotonicity() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("vac_reload.kgl");
+    let mut g = DirGraph::new();
+    write(&mut g, "CREATE (:Item), (:Item)"); // ids 0 and 1
+    write(&mut g, "MATCH (n:Item {id: 1}) DELETE n");
+    let mut g = std::sync::Arc::new(g);
+    save_graph(&mut g, path.to_str().unwrap()).unwrap();
+
+    let mut reloaded = (*load_file(path.to_str().unwrap()).unwrap()).clone();
+    reloaded.vacuum();
+    write(&mut reloaded, "CREATE (:Item {tag: 'post_vac'})");
+    let rows = read(&reloaded, "MATCH (n:Item {tag: 'post_vac'}) RETURN n.id");
+    assert!(
+        id_as_u32(&rows[0][0]) >= 2,
+        "vacuum after reload must not re-mint deleted id 1, got {:?}",
+        rows[0][0]
+    );
+}

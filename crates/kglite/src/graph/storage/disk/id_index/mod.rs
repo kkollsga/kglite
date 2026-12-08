@@ -626,12 +626,7 @@ impl IdIndexBase {
                 let map = self.general_map(name, entry)?;
                 let mut max_id: Option<u32> = None;
                 for key in map.keys() {
-                    let candidate = match key {
-                        Value::UniqueId(u) => Some(*u),
-                        Value::Int64(i) if *i >= 0 && *i <= u32::MAX as i64 => Some(*i as u32),
-                        _ => None,
-                    };
-                    if let Some(c) = candidate {
+                    if let Some(c) = crate::graph::schema::id_u32(key) {
                         max_id = Some(max_id.map_or(c, |m| m.max(c)));
                     }
                 }

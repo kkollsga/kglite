@@ -306,8 +306,19 @@ pub(crate) fn canonical_distinct_keys(values: &[Value]) -> Vec<Value> {
         .collect()
 }
 
+/// Zero-allocation slice lookup helper for `Vec<Value>`-keyed group tables:
+/// borrows `values` directly when no element carries a `Value::UniqueId`.
 #[inline]
-fn contains_unique_id(value: &Value) -> bool {
+pub(crate) fn canonical_distinct_keys_slice(values: &[Value]) -> std::borrow::Cow<'_, [Value]> {
+    if values.iter().any(contains_unique_id) {
+        std::borrow::Cow::Owned(canonical_distinct_keys(values))
+    } else {
+        std::borrow::Cow::Borrowed(values)
+    }
+}
+
+#[inline]
+pub(crate) fn contains_unique_id(value: &Value) -> bool {
     match value {
         Value::UniqueId(_) => true,
         Value::List(items) => items.iter().any(contains_unique_id),

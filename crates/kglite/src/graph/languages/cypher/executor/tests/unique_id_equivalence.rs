@@ -270,3 +270,51 @@ fn unique_and_node_key_constraints_reject_equal_unique_id_and_int64() {
         "unexpected error: {err4}"
     );
 }
+
+#[test]
+fn limit_capped_grouping_list_indexing_and_nested_unique_handle_unique_id() {
+    let mut g = DirGraph::new();
+    write(&mut g, "CREATE (:Anchor), (:Item {tag: 'a'})"); // Item gets UniqueId(1)
+
+    // LIMIT-capped GROUP BY must collapse UniqueId(1) and Int64(1) before capping.
+    let lim1 = read(
+        &g,
+        "MATCH (n:Item) UNWIND [n.id, 1] AS k RETURN k, count(*) AS c LIMIT 1",
+    );
+    assert_eq!(lim1.len(), 1);
+    assert_eq!(lim1[0][1], Value::Int64(2));
+
+    let lim2 = read(
+        &g,
+        "MATCH (n:Item) UNWIND [n.id, 1, 2] AS k RETURN k, count(*) AS c LIMIT 2",
+    );
+    assert_eq!(lim2.len(), 2);
+
+    // List subscript, list slice, and range() accept UniqueId as integer.
+    let indexed = read(
+        &g,
+        "MATCH (n:Item) RETURN ['x', 'y', 'z'][n.id] AS el, ['x', 'y', 'z'][n.id..] AS sl, range(n.id, 3) AS rg",
+    );
+    assert_eq!(indexed[0][0], Value::String("y".into()));
+    assert_eq!(
+        indexed[0][1],
+        Value::List(vec![Value::String("y".into()), Value::String("z".into())])
+    );
+    assert_eq!(
+        indexed[0][2],
+        Value::List(vec![Value::Int64(1), Value::Int64(2), Value::Int64(3)])
+    );
+
+    // Nested List UNIQUE constraint rejects [Int64(1)] when [UniqueId(1)] exists.
+    let mut g2 = DirGraph::new();
+    write(
+        &mut g2,
+        "CREATE CONSTRAINT FOR (n:Tagged) REQUIRE n.tags IS UNIQUE",
+    );
+    write(&mut g2, "CREATE (:Anchor), (a:Tagged) SET a.tags = [a.id]");
+    let err = write_err(&mut g2, "CREATE (:Tagged {tags: [1]})");
+    assert!(
+        err.contains("UNIQUE") || err.contains("unique"),
+        "nested list UNIQUE must reject [Int64(1)] vs [UniqueId(1)]: {err}"
+    );
+}

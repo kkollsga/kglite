@@ -153,12 +153,12 @@ impl<'g> CypherExecutor<'g> {
                 (true, false) => 0,
                 _ => {
                     let hash_key =
-                        crate::graph::core::filtering::canonical_distinct_keys(&key_values);
-                    match partial.index.get(&hash_key) {
+                        crate::graph::core::filtering::canonical_distinct_keys_slice(&key_values);
+                    match partial.index.get(&*hash_key) {
                         Some(&group_idx) => group_idx,
                         None => {
                             let group_idx = partial.groups.len();
-                            partial.index.insert(hash_key, group_idx);
+                            partial.index.insert(hash_key.into_owned(), group_idx);
                             partial.groups.push((key_values.clone(), node_idx));
                             partial
                                 .accumulators

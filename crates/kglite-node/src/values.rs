@@ -393,15 +393,33 @@ impl FromJs {
             return Ok(true);
         }
         // Accept plain objects from any realm (e.g. Jest / `node:vm`): every
-        // realm's `Object.prototype` has `null` as its prototype, whereas
-        // class instances and built-ins (`Date`, `Map`, `RegExp`, typed arrays)
-        // chain through `Object.prototype` and have a non-null `proto_proto`.
+        // realm's `Object.prototype` has `null` as its prototype AND its own
+        // `constructor` is a function named `"Object"` whose `.prototype` is
+        // `proto`. That admits cross-realm `{}` while rejecting custom classes
+        // with null-parented prototypes and `Object.create(Object.create(null))`.
         let mut proto_proto = ptr::null_mut();
         ck(
             unsafe { sys::napi_get_prototype(self.env, proto, &mut proto_proto) },
             "get prototype of prototype",
         )?;
-        Ok(self.kind(proto_proto)?.0 == Kind::Null)
+        if self.kind(proto_proto)?.0 != Kind::Null {
+            return Ok(false);
+        }
+        let ctor = self.get_property(proto, "constructor")?;
+        if self.kind(ctor)?.0 != Kind::Function {
+            return Ok(false);
+        }
+        let ctor_proto = self.get_property(ctor, "prototype")?;
+        let mut same = false;
+        ck(
+            unsafe { sys::napi_strict_equals(self.env, ctor_proto, proto, &mut same) },
+            "strict equals",
+        )?;
+        if !same {
+            return Ok(false);
+        }
+        let ctor_name = self.get_property(ctor, "name")?;
+        Ok(self.kind(ctor_name)?.is_string() && self.get_string(ctor_name)? == "Object")
     }
 
     fn flag(

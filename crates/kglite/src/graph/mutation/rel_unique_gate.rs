@@ -223,13 +223,19 @@ impl ConnectionBatchGate<'_> {
             let Some(value) = entry.values[at].as_ref() else {
                 continue;
             };
-            let repeated = !claimed.insert(value.clone());
+            let canon = crate::graph::core::filtering::canonical_distinct_key(value.clone());
+            let repeated = !claimed.insert(canon.clone());
             let held = graph
                 .rel_unique_occupant(self.connection_type, property, value, entry.own)
                 .filter(|occupant| !deleted.contains(occupant))
                 .filter(|occupant| match rewritten.get(occupant) {
                     // The frame moves the occupant off this value.
-                    Some(after) => *after == Some(value),
+                    Some(Some(after_val)) => {
+                        crate::graph::core::filtering::canonical_distinct_key_ref(after_val)
+                            .as_ref()
+                            == &canon
+                    }
+                    Some(None) => false,
                     None => true,
                 })
                 .is_some();

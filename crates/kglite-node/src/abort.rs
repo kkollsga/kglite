@@ -38,6 +38,11 @@ pub fn pre_aborted_promise<'e>(
             == sys::Status::napi_ok
         {
             let _ = sys::napi_set_named_property(raw, err, c"cause".as_ptr(), reason);
+        } else {
+            // A throwing `.reason` getter leaves a pending JS exception on `env`;
+            // clear it so `napi_create_promise` still returns a clean rejected promise.
+            let mut exc = ptr::null_mut();
+            let _ = sys::napi_get_and_clear_last_exception(raw, &mut exc);
         }
         if sys::napi_create_promise(raw, &mut deferred, &mut promise) != sys::Status::napi_ok {
             return Err(JsErr::internal("create promise failed"));

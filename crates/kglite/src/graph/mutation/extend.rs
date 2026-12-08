@@ -390,7 +390,7 @@ fn merge_rows(
         })
         .map(|((conn_type, _, _), group)| (conn_type.clone(), group.source_type.clone()))
         .collect();
-    let any_label_active = target.ontology.has_any_label_classes()
+    let any_label_active = target.ontology.has_secondary_label_rules()
         && !label_carriers.is_empty()
         && (target.ontology_node_gate || target.ontology_rel_gate || target.ontology_tx_gate);
     gate_node_groups(target, &node_groups, conflict_mode)?;

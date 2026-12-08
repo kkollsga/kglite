@@ -2045,6 +2045,16 @@ impl DirGraph {
         let old_node_count = self.graph.node_count();
         let old_node_bound = self.graph.node_bound();
         let old_edge_bound = self.graph.edge_bound();
+        // Preserve the pre-vacuum high-water mark before shrinking node_bound
+        // so previously-issued deleted ids are never re-minted after a reload.
+        if old_node_bound > old_node_count {
+            if !self.next_auto_id_seeded {
+                self.seed_next_auto_id();
+            }
+            self.next_auto_id = self
+                .next_auto_id
+                .max(u32::try_from(old_node_bound).unwrap_or(u32::MAX));
+        }
         // Free *edge* slots are reclaimed by the same rebuild — it re-adds
         // every live edge into a fresh graph — but only if the rebuild runs.
         // Gating the whole pass on the node reading alone made `vacuum()` a

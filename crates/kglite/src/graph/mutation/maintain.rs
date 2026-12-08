@@ -178,7 +178,10 @@ impl ConstraintColumns {
         let claims = graph.unique_claims(node_type, read);
         graph.check_unique_claims(&claims, existing_idx)?;
         for claim in &claims {
-            if !batch_claims.insert((claim.key.clone(), claim.value.clone())) {
+            let canon_value = CompositeValue(
+                crate::graph::core::filtering::canonical_distinct_keys(&claim.value.0),
+            );
+            if !batch_claims.insert((claim.key.clone(), canon_value)) {
                 return Err(Box::new(graph.unique_batch_conflict(claim)));
             }
         }
@@ -301,7 +304,11 @@ fn gate_batch(
         if matches!(id, Value::Null) {
             continue;
         }
-        if pk_enforced && !seen_pk_ids.insert(id.clone()) {
+        if pk_enforced
+            && !seen_pk_ids.insert(crate::graph::core::filtering::canonical_distinct_key(
+                id.clone(),
+            ))
+        {
             return Err(format!(
                 "duplicate primary key: node type '{node_type}' declares a primary key but \
                  the input has more than one row with id {id}. Deduplicate the input before \

@@ -243,6 +243,18 @@ impl Graph {
                 return err_promise(env, read_only_error("vacuum()"));
             }
             spawn_session(env, &self.inner, true, move |inner, session| {
+                // Skip the CoW fork and version bump when there is nothing to
+                // reclaim (disk mode or a clean graph).
+                let snap = session.snapshot();
+                let cur = snap.graph_info();
+                if cur.edges_mapped
+                    || (cur.node_tombstones == 0
+                        && cur.edge_tombstones == 0
+                        && cur.columnar_total_rows == cur.columnar_live_rows)
+                {
+                    return Box::new(|env: Env| vacuum_report_object(env.raw(), 0, 0, 0, false));
+                }
+                drop(snap);
                 let outcome = commit_change(inner, session, |g| {
                     let before = g.graph_info();
                     let remap = g.vacuum();
@@ -291,19 +303,30 @@ impl Graph {
                 Ok(d) => PathBuf::from(d),
                 Err(e) => return err_promise(env, e),
             };
-            spawn_session(env, &self.inner, false, move |inner, session| {
+            let inner = Arc::clone(&self.inner);
+            let policy = inner.queue_policy;
+            // Acquire `_bg` before `session` so `session` is always dropped before
+            // `_bg` notifies `close()`'s `wait_background_idle()`.
+            pool::spawn_for(false, policy, env, move || {
                 let Some(_bg) = inner.try_start_background() else {
                     return failed(closed_error());
+                };
+                let session = match inner.session() {
+                    Ok(s) => s,
+                    Err(e) => return failed(e),
                 };
                 let opts = BackupOptions {
                     live_path: Some(PathBuf::from(&inner.path)),
                 };
                 let ints = inner.ints;
-                match session.backup(Path::new(&dest), &opts) {
+                let res = session.backup(Path::new(&dest), &opts);
+                drop(session);
+                match res {
                     Ok(report) => Box::new(move |env: Env| backup_report(env.raw(), &report, ints)),
                     Err(e) => failed(save_error_from(e)),
                 }
             })
+            .map_err(|e| to_sync_error(JsErr::from(e)))
         })
     }
 

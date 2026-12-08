@@ -193,11 +193,15 @@ impl StreamShared {
         if self.cancel.as_ref().is_some_and(|c| !c.begin()) {
             return Err(cancelled_error());
         }
+        let Some(_bg) = self.inner.try_start_background() else {
+            return Err(crate::graph::closed_error());
+        };
         let session = self.inner.session()?;
         let opts = self.inner.execute_options(args);
         let cursor = session
             .execute_read_cursor(&args.cypher, &opts)
             .map_err(|e| JsErr::from_kg(&e))?;
+        drop(session);
         Ok(Live {
             columns: cursor.columns().to_vec(),
             cursor: Mutex::new(Some(cursor)),
@@ -454,8 +458,10 @@ pub(crate) fn open_stream<'e>(
     });
     {
         let mut streams = inner.streams.lock().unwrap_or_else(PoisonError::into_inner);
-        streams.retain(|w| w.strong_count() > 0);
-        streams.push(Arc::downgrade(&shared));
+        if !inner.closed.load(Ordering::Acquire) {
+            streams.retain(|w| w.strong_count() > 0);
+            streams.push(Arc::downgrade(&shared));
+        }
     }
     let raw = unsafe { RowStream::to_napi_value(env.raw(), RowStream { shared }) }
         .map_err(JsErr::from)?;

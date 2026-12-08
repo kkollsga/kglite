@@ -203,8 +203,18 @@ impl DirGraph {
         if let Some(found) = idx_map.get(value).and_then(|m| check_members(m)) {
             return Some(found);
         }
-        let alt = crate::graph::core::filtering::alt_int_value_spelling(value)?;
-        idx_map.get(&alt).and_then(|m| check_members(m))
+        if let Some(alt) = crate::graph::core::filtering::alt_int_value_spelling(value) {
+            return idx_map.get(&alt).and_then(|m| check_members(m));
+        }
+        if matches!(value, Value::List(_) | Value::Map(_)) {
+            return idx_map.iter().find_map(|(k, m)| {
+                (matches!(k, Value::List(_) | Value::Map(_))
+                    && crate::graph::core::filtering::canonical_distinct_key_ref(k) == canon)
+                    .then(|| check_members(m))
+                    .flatten()
+            });
+        }
+        None
     }
 
     fn edge_is_of_type(&self, edge: EdgeIndex, rel_type: &str) -> bool {
