@@ -554,6 +554,21 @@ impl OntologyStore {
             .any(|decl| decl.applies_to == LabelScope::AnyLabel)
     }
 
+    /// Whether any declared relationship carries secondary-label-sensitive rules
+    /// (`exempt` or `by_source`), which inspect a node's secondary labels even
+    /// in a `primary_only` ontology.
+    pub(crate) fn has_secondary_edge_rules(&self) -> bool {
+        self.relationships
+            .values()
+            .any(|rel| !rel.exempt.is_empty() || !rel.by_source.is_empty())
+    }
+
+    /// Whether secondary-label additions or removals can affect any ontology
+    /// check (`applies_to: "any_label"`, relationship `exempt`, or `by_source`).
+    pub(crate) fn has_secondary_label_rules(&self) -> bool {
+        self.has_any_label_classes() || self.has_secondary_edge_rules()
+    }
+
     /// Whether `class` is declared with `applies_to: "any_label"`.
     pub fn class_applies_to_any_label(&self, class: &str) -> bool {
         self.classes

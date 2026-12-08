@@ -76,6 +76,19 @@ impl DirGraph {
         }
     }
 
+    /// Record the current materialized `managed_labels` map for the WAL.
+    pub(crate) fn note_managed_labels_declaration(&mut self) {
+        if self.suppress_ontology_stamp {
+            return;
+        }
+        let labels = self
+            .managed_labels
+            .iter()
+            .map(|(k, &v)| (k.clone(), v))
+            .collect();
+        self.note_declaration(MutationOp::SetManagedLabels { labels });
+    }
+
     /// Declare a range index, recording the declaration for the log.
     ///
     /// The wrapper exists because `create_range_index` is also how a load and

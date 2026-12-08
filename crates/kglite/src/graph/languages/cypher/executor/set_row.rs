@@ -40,6 +40,9 @@ pub(super) struct NodePropertySet<'a> {
     /// must outlive the statement rather than be rebuilt per row.
     pub property: &'a str,
     pub value: Value,
+    /// Secondary labels added to the same variable later in the same `SET`
+    /// clause, so `SET n.prop = v, n:AnyLabelClass` passes `lock_schema()`.
+    pub pending_labels: &'a [&'a str],
 }
 
 /// The statement-scoped answers behind [`RowBookkeeping`].
@@ -150,6 +153,7 @@ fn enforce_schema_lock(
     node_type: &str,
     property: &str,
     value: &Value,
+    pending_labels: &[&str],
 ) -> Result<(), String> {
     if !graph.schema_locked {
         return Ok(());
@@ -162,15 +166,19 @@ fn enforce_schema_lock(
         graph.schema_definition.as_ref(),
         &|property| {
             graph.ontology.class_declares_property(node_type, property)
-                || (graph.has_secondary_labels
-                    && graph.ontology.has_any_label_classes()
-                    && graph.node_labels(node_idx).iter().skip(1).any(|&key| {
-                        graph.interner.try_resolve(key).is_some_and(|l| {
-                            graph
-                                .ontology
-                                .any_label_class_declares_property(l, property)
-                        })
-                    }))
+                || (graph.ontology.has_any_label_classes()
+                    && (pending_labels.iter().any(|l| {
+                        graph
+                            .ontology
+                            .any_label_class_declares_property(l, property)
+                    }) || (graph.has_secondary_labels
+                        && graph.node_labels(node_idx).iter().skip(1).any(|&key| {
+                            graph.interner.try_resolve(key).is_some_and(|l| {
+                                graph
+                                    .ontology
+                                    .any_label_class_declares_property(l, property)
+                            })
+                        }))))
                 || crate::graph::features::temporal::declarations::node_names_bound(
                     graph, node_idx, property,
                 )
@@ -202,6 +210,7 @@ pub(super) fn apply_node_property_set<'a>(
         node_idx,
         property,
         mut value,
+        pending_labels,
     } = write;
 
     crate::graph::session::snapshot_property_values(&graph.graph, std::iter::once(&mut value));
@@ -276,7 +285,14 @@ pub(super) fn apply_node_property_set<'a>(
     // write whitelist.
     enforce_write_scope(graph, node_type_str)?;
 
-    enforce_schema_lock(graph, node_idx, node_type_str, property, &value)?;
+    enforce_schema_lock(
+        graph,
+        node_idx,
+        node_type_str,
+        property,
+        &value,
+        pending_labels,
+    )?;
 
     // Declared structured shapes (tables.rs): checked pre-write with the
     // indexed error path (`line_items[3].qty: expected integer`).

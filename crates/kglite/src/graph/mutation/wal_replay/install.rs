@@ -24,6 +24,9 @@ pub(super) fn apply(graph: &mut DirGraph, plan: &ReplayPlan) -> Result<Created, 
     let mut identities = exact_identities(graph, plan);
     let mut doomed = rustc_hash::FxHashSet::default();
     for ((node_type, id), state) in &plan.nodes {
+        // Observe every id touched by the log — including deleted and reset
+        // nodes — so auto-id never reuses an explicit id after crash recovery.
+        graph.observe_explicit_id(id);
         if state.reset {
             if let Some(idx) = identities.get(&node_slot(node_type, id)).copied() {
                 doomed.insert(idx);

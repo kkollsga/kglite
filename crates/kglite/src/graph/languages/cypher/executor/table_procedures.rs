@@ -117,6 +117,7 @@ pub(crate) fn execute_table_procedure(
             node_idx,
             property: &property,
             value: Value::List(rows),
+            pending_labels: &[],
         },
         &mut memos,
         &mut stats,

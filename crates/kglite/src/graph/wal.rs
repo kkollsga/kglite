@@ -180,7 +180,11 @@ const WAL_HEADER_LEN: u64 = (WAL_MAGIC.len() + 1) as u64;
 /// dropping a committed declaration. The same version appends
 /// [`MutationOp::SetIndexName`] as tag 24, the registration or release of a
 /// user-chosen index name; tags 0–23 are unchanged.
-pub const WAL_FORMAT_VERSION: u8 = 13;
+/// **v13 → v14** appends [`MutationOp::SetManagedLabels`] as tag 25, recording
+/// the ontology's materialized `managed_labels` map (`Closed` / `Open` state
+/// per materialized ancestor label) so crash recovery preserves materialization
+/// state without a checkpoint. Tags 0–24 are unchanged.
+pub const WAL_FORMAT_VERSION: u8 = 14;
 
 /// Oldest WAL format this build can replay. Frames from any version in
 /// `MIN_READABLE_WAL_FORMAT_VERSION..=WAL_FORMAT_VERSION` decode with the
@@ -527,6 +531,13 @@ pub enum MutationOp {
         /// WAL op: replay rebuilds its structure from this and the rows.
         vector_source: Option<crate::graph::dir_graph::index_names::VectorSource>,
         present: bool,
+    },
+    /// Replace the ontology's materialized `managed_labels` map (whole-map
+    /// snapshot, matching `DirGraph::managed_labels`). Logged by
+    /// `materialize_ontology`, `dematerialize_ontology`, and `Closed -> Open`
+    /// downgrades so WAL replay restores auto-stamping and managed-label state.
+    SetManagedLabels {
+        labels: Vec<(String, crate::graph::ontology::ManagedLabelState)>,
     },
 }
 

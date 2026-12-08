@@ -108,6 +108,7 @@ pub(super) struct TypeAliases {
 enum DeclKey {
     Parent(String),
     Ontology,
+    ManagedLabels,
     SchemaVersion,
     Spatial(String),
     Index(String, Vec<String>, PropertyIndexKind),
@@ -271,6 +272,7 @@ impl Declarations {
             MutationOp::SetIndexName { name, .. } => DeclKey::IndexName(name.clone()),
             MutationOp::SetTypeParent { node_type, .. } => DeclKey::Parent(node_type.clone()),
             MutationOp::SetOntology { .. } => DeclKey::Ontology,
+            MutationOp::SetManagedLabels { .. } => DeclKey::ManagedLabels,
             MutationOp::SetSchemaVersion { .. } => DeclKey::SchemaVersion,
             MutationOp::SetSpatialConfig { node_type, .. } => DeclKey::Spatial(node_type.clone()),
             // Keyed exactly as the store is — label, or relationship type plus
@@ -368,6 +370,9 @@ impl Declarations {
                         graph.ontology = std::sync::Arc::new(store);
                         graph.rebuild_ontology_closures();
                     }
+                }
+                MutationOp::SetManagedLabels { labels } => {
+                    graph.managed_labels = labels.iter().map(|(k, v)| (k.clone(), *v)).collect();
                 }
                 MutationOp::SetSchemaVersion { version } => {
                     graph.user_schema_version = *version;

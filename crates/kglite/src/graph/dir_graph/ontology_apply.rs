@@ -103,7 +103,10 @@ impl DirGraph {
     /// touched its bucket). No-op for unmanaged labels.
     pub(crate) fn open_managed_label(&mut self, label: &str) {
         if let Some(state) = self.managed_labels.get_mut(label) {
-            *state = ManagedLabelState::Open;
+            if *state != ManagedLabelState::Open {
+                *state = ManagedLabelState::Open;
+                self.note_managed_labels_declaration();
+            }
         }
     }
 
@@ -242,6 +245,7 @@ impl DirGraph {
                 warnings,
             });
         }
+        self.note_managed_labels_declaration();
         Ok(report)
     }
 
@@ -263,6 +267,7 @@ impl DirGraph {
             removed_total += self.remove_label_bucket(InternedKey::from_str(&label));
         }
         self.managed_labels.clear();
+        self.note_managed_labels_declaration();
         removed_total
     }
 

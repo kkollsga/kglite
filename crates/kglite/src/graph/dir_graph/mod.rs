@@ -972,22 +972,17 @@ impl DirGraph {
     }
 
     /// One-shot lazy scan of live numeric node ids to raise `next_auto_id`
-    /// above every existing `UniqueId` / `0..=u32::MAX` `Int64` id. Uses O(1)
-    /// last-key probes against file-backed `IdIndexBase` where unmodified, and
-    /// scans only uncovered types.
-    fn seed_next_auto_id(&mut self) {
-        self.next_auto_id_seeded = true;
+    /// Highest `0..=u32::MAX` numeric id (`UniqueId`, `Int64`, or integral
+    /// `Float64`) currently stored on any live node. Uses O(1) last-key probes
+    /// against file-backed `IdIndexBase` where unmodified, and scans only
+    /// uncovered types.
+    fn max_live_u32_id(&self) -> Option<u32> {
         if self.graph.node_count() == 0 {
-            return;
+            return None;
         }
         let mut max_seen: Option<u32> = None;
         let note = |max_seen: &mut Option<u32>, id: &Value| {
-            let v = match id {
-                Value::UniqueId(u) => Some(*u),
-                Value::Int64(i) if *i >= 0 && *i <= u32::MAX as i64 => Some(*i as u32),
-                _ => None,
-            };
-            if let Some(u) = v {
+            if let Some(u) = crate::graph::schema::id_u32(id) {
                 *max_seen = Some(max_seen.map_or(u, |m| m.max(u)));
             }
         };
@@ -1014,9 +1009,36 @@ impl DirGraph {
                 }
             }
         }
-        if let Some(max_id) = max_seen {
+        max_seen
+    }
+
+    /// One-time scan for a graph whose `next_auto_id` was not persisted: push it
+    /// above every existing `UniqueId` / `0..=u32::MAX` integer or integral float id.
+    fn seed_next_auto_id(&mut self) {
+        self.next_auto_id_seeded = true;
+        if let Some(max_id) = self.max_live_u32_id() {
             self.next_auto_id = self.next_auto_id.max(max_id.saturating_add(1));
         }
+    }
+
+    /// The `next_auto_id` high-water mark to persist in `.kgl` metadata.
+    ///
+    /// Returns `None` when `next_auto_id <= node_bound` (reloading lazily seeds
+    /// from live nodes without overhead). When `next_auto_id > node_bound` — e.g.
+    /// after inserting and deleting an explicit high id — ensures the persisted
+    /// watermark also exceeds every live node id even if `next_auto_id()` was
+    /// never called in this session.
+    pub(crate) fn persisted_next_auto_id(&self) -> Option<u32> {
+        if self.next_auto_id <= self.graph.node_bound() as u32 {
+            return None;
+        }
+        if self.next_auto_id_seeded {
+            return Some(self.next_auto_id);
+        }
+        let live_floor = self
+            .max_live_u32_id()
+            .map_or(0, |max_id| max_id.saturating_add(1));
+        Some(self.next_auto_id.max(live_floor))
     }
 
     /// Keep the auto-id high-water mark above an id the *caller* supplied, so
@@ -1024,10 +1046,8 @@ impl DirGraph {
     /// to call from every write path that accepts caller ids; a non-integer id
     /// shares no value space with `UniqueId` and is ignored.
     pub(crate) fn observe_explicit_id(&mut self, id: &Value) {
-        let seen = match id {
-            Value::UniqueId(u) => *u,
-            Value::Int64(i) if *i >= 0 && *i <= u32::MAX as i64 => *i as u32,
-            _ => return,
+        let Some(seen) = crate::graph::schema::id_u32(id) else {
+            return;
         };
         self.next_auto_id = self.next_auto_id.max(seen.saturating_add(1));
     }

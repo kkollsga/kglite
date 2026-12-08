@@ -636,9 +636,7 @@ impl FileMetadata {
                 crate::graph::introspection::sort_connectivity_triples(&mut triples);
                 triples
             }),
-            next_auto_id: (graph.next_auto_id_seeded
-                && graph.next_auto_id > graph.graph.node_bound() as u32)
-                .then_some(graph.next_auto_id),
+            next_auto_id: graph.persisted_next_auto_id(),
         }
     }
 

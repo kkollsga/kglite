@@ -807,6 +807,7 @@ pub fn string_concat(a: &Value, b: &Value) -> Value {
 }
 
 /// Write a compact value representation into an existing buffer (avoids allocation).
+#[cfg(test)]
 pub fn format_value_compact_into(buf: &mut String, val: &Value) {
     use std::fmt::Write;
     match val {

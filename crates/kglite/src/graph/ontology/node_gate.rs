@@ -506,11 +506,11 @@ impl DirGraph {
         }
     }
 
-    /// Snapshot the graph before a multi-step batch that will attach secondary
-    /// labels, returning `None` when no class uses `LabelScope::AnyLabel` or no
-    /// ontology write gate is active.
+    /// Snapshot the graph before a multi-step batch that will attach or remove
+    /// secondary labels, returning `None` when no ontology rule inspects
+    /// secondary labels or no ontology write gate is active.
     pub fn snapshot_for_any_label_gate(&self) -> Option<Self> {
-        (self.ontology.has_any_label_classes()
+        (self.ontology.has_secondary_label_rules()
             && (self.ontology_node_gate
                 || self.ontology_rel_gate
                 || self.ontology_tx_judges_here()))
@@ -521,22 +521,22 @@ impl DirGraph {
     /// on `indices` under the ontology write gates, rolling back atomically on
     /// an `error`-level refusal and returning any `warn`-level lines.
     ///
-    /// Fast-paths to a single branch when no class opts into
-    /// `LabelScope::AnyLabel` or no write gate is active.
+    /// Fast-paths to a single branch when no ontology rule inspects secondary
+    /// labels or no write gate is active.
     pub fn checked_label_mutation<T>(
         &mut self,
         indices: &[NodeIndex],
         added: bool,
         mutate: impl FnOnce(&mut DirGraph) -> Result<T, String>,
     ) -> Result<(T, Vec<String>), String> {
-        if !self.ontology.has_any_label_classes() {
+        if !self.ontology.has_secondary_label_rules() {
             return mutate(self).map(|value| (value, Vec::new()));
         }
         let needs_immediate =
             self.ontology_node_gate || self.ontology_rel_gate || self.ontology_tx_judges_here();
         if !needs_immediate {
             let value = mutate(self)?;
-            if added && self.ontology_tx_gate {
+            if self.ontology_tx_gate {
                 for &idx in indices {
                     self.note_tx_node_created(idx);
                 }
@@ -547,9 +547,12 @@ impl DirGraph {
         let verdict = mutate(self).and_then(|value| {
             let mut tally = Tally::default();
             if added {
+                let any_label = self.ontology.has_any_label_classes();
                 for &idx in indices {
-                    self.note_ontology_touch(idx);
-                    self.note_tx_node_created(idx);
+                    if any_label {
+                        self.note_ontology_touch(idx);
+                        self.note_tx_node_created(idx);
+                    }
                     if self.ontology_rel_gate {
                         let outgoing: Vec<petgraph::graph::EdgeIndex> = self
                             .graph
@@ -561,19 +564,26 @@ impl DirGraph {
                         }
                     }
                 }
-            } else if self.ontology_rel_gate {
-                for &idx in indices {
-                    let incident: Vec<petgraph::graph::EdgeIndex> = self
-                        .graph
-                        .edges_directed(idx, petgraph::Direction::Outgoing)
-                        .chain(
-                            self.graph
-                                .edges_directed(idx, petgraph::Direction::Incoming),
-                        )
-                        .map(|er| er.id())
-                        .collect();
-                    for edge_idx in incident {
-                        self.note_ontology_edge_touch(edge_idx);
+            } else {
+                if self.ontology_tx_gate {
+                    for &idx in indices {
+                        self.note_tx_node_created(idx);
+                    }
+                }
+                if self.ontology_rel_gate {
+                    for &idx in indices {
+                        let incident: Vec<petgraph::graph::EdgeIndex> = self
+                            .graph
+                            .edges_directed(idx, petgraph::Direction::Outgoing)
+                            .chain(
+                                self.graph
+                                    .edges_directed(idx, petgraph::Direction::Incoming),
+                            )
+                            .map(|er| er.id())
+                            .collect();
+                        for edge_idx in incident {
+                            self.note_ontology_edge_touch(edge_idx);
+                        }
                     }
                 }
             }

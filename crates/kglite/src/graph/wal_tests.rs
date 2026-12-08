@@ -196,7 +196,7 @@ fn empty_reader_is_error() {
 #[test]
 fn variant_tags_are_stable_on_disk_format() {
     let id = || Value::Int64(1);
-    let cases: [(u8, MutationOp); 25] = [
+    let cases: [(u8, MutationOp); 26] = [
         (
             0,
             MutationOp::UpsertNode {
@@ -443,6 +443,15 @@ fn variant_tags_are_stable_on_disk_format() {
                 properties: vec!["txt".into()],
                 vector_source: None,
                 present: true,
+            },
+        ),
+        (
+            25,
+            MutationOp::SetManagedLabels {
+                labels: vec![(
+                    "Person".into(),
+                    crate::graph::ontology::ManagedLabelState::Closed,
+                )],
             },
         ),
     ];

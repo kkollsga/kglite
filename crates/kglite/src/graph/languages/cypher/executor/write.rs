@@ -1594,11 +1594,12 @@ enum PropSetFlow {
 fn execute_property_set_item<'a>(
     graph: &mut DirGraph,
     row: &ResultRow,
-    (variable, property, path, expression): (
+    (variable, property, path, expression, pending_labels): (
         &'a String,
         &'a String,
         &'a [crate::graph::languages::cypher::ast::SetPathStep],
         &'a Expression,
+        &'a [&'a str],
     ),
     ctx: &WriteClauseCtx<'_>,
     stats: &mut MutationStats,
@@ -1664,6 +1665,7 @@ fn execute_property_set_item<'a>(
             node_idx,
             property: property.as_str(),
             value,
+            pending_labels,
         },
         memos,
         stats,
@@ -1766,7 +1768,6 @@ fn execute_set_items(
     stats: &mut MutationStats,
     bound_writes: &mut BoundWrites,
 ) -> Result<(), String> {
-    let interrupt = ctx.interrupt;
     // Freshness provenance: nodes (of opted-in types) modified by this SET get a
     // single `updated_at` bump after the loop (engine-managed reserved key) —
     // collected here so multiple property writes on one node stamp it once.
@@ -1779,7 +1780,58 @@ fn execute_set_items(
     // Statement-scoped memo: everything a row's bookkeeping asks that is
     // constant across the statement's rows (see `set_row::SetMemos`).
     let mut memos = SetMemos::default();
+    let pending_by_var = collect_pending_set_labels(graph, set);
 
+    execute_set_items_with_pending(
+        graph,
+        set,
+        result_set,
+        (ctx, stats, bound_writes),
+        (&pending_by_var, &mut memos),
+        (&mut edges_to_stamp, &mut nodes_to_stamp),
+    )?;
+
+    stamp_node_provenance(graph, &nodes_to_stamp);
+
+    stamp_edge_provenance(graph, &edges_to_stamp);
+
+    Ok(())
+}
+
+fn collect_pending_set_labels<'a>(
+    graph: &DirGraph,
+    set: &'a SetClause,
+) -> HashMap<&'a str, Vec<&'a str>> {
+    let mut pending: HashMap<&'a str, Vec<&'a str>> = HashMap::new();
+    if !(graph.schema_locked && graph.ontology.has_any_label_classes()) {
+        return pending;
+    }
+    for item in &set.items {
+        if let SetItem::Label {
+            variable, label, ..
+        } = item
+        {
+            pending
+                .entry(variable.as_str())
+                .or_default()
+                .push(label.as_str());
+        }
+    }
+    pending
+}
+
+fn execute_set_items_with_pending<'a>(
+    graph: &mut DirGraph,
+    set: &'a SetClause,
+    result_set: &ResultSet,
+    (ctx, stats, bound_writes): (&WriteClauseCtx<'_>, &mut MutationStats, &mut BoundWrites),
+    (pending_by_var, memos): (&'a HashMap<&'a str, Vec<&'a str>>, &mut SetMemos<'a>),
+    (edges_to_stamp, nodes_to_stamp): (
+        &mut std::collections::HashSet<petgraph::graph::EdgeIndex>,
+        &mut HashMap<NodeIndex, String>,
+    ),
+) -> Result<(), String> {
+    let interrupt = ctx.interrupt;
     for row in result_set.rows.iter() {
         check_interrupt_row(interrupt)?;
         for item in &set.items {
@@ -1790,14 +1842,18 @@ fn execute_set_items(
                     path,
                     expression,
                 } => {
+                    let pending = pending_by_var
+                        .get(variable.as_str())
+                        .map(Vec::as_slice)
+                        .unwrap_or(&[]);
                     let outcome = execute_property_set_item(
                         graph,
                         row,
-                        (variable, property, path, expression),
+                        (variable, property, path, expression, pending),
                         ctx,
                         stats,
-                        (&mut memos, &mut *bound_writes),
-                        (&mut edges_to_stamp, &mut nodes_to_stamp),
+                        (memos, &mut *bound_writes),
+                        (edges_to_stamp, nodes_to_stamp),
                     )?;
                     if matches!(outcome, PropSetFlow::SkipRow) {
                         continue;
@@ -1871,13 +1927,15 @@ fn execute_set_items(
                         })
                         .collect();
                     if !properties.is_empty() {
-                        execute_set_items(
+                        let nested_clause = SetClause { items: properties };
+                        let mut nested_memos = SetMemos::default();
+                        execute_set_items_with_pending(
                             graph,
-                            &SetClause { items: properties },
+                            &nested_clause,
                             &one_row,
-                            ctx,
-                            stats,
-                            bound_writes,
+                            (ctx, stats, bound_writes),
+                            (pending_by_var, &mut nested_memos),
+                            (edges_to_stamp, nodes_to_stamp),
                         )?;
                     }
                 }
@@ -1888,17 +1946,12 @@ fn execute_set_items(
                     row,
                     (variable, label),
                     stats,
-                    (&mut nodes_to_stamp, &mut *bound_writes),
+                    (nodes_to_stamp, &mut *bound_writes),
                 )?,
             }
             flush_disk_item_writes(graph);
         }
     }
-
-    stamp_node_provenance(graph, &nodes_to_stamp);
-
-    stamp_edge_provenance(graph, &edges_to_stamp);
-
     Ok(())
 }
 
@@ -1979,15 +2032,15 @@ fn set_node_label(
         if graph.ontology.has_any_label_classes() {
             graph.note_ontology_touch(node_idx);
             graph.note_tx_node_created(node_idx);
-            if graph.ontology_rel_gate {
-                let outgoing: Vec<petgraph::graph::EdgeIndex> = graph
-                    .graph
-                    .edges_directed(node_idx, petgraph::Direction::Outgoing)
-                    .map(|er| er.id())
-                    .collect();
-                for edge_idx in outgoing {
-                    graph.note_ontology_edge_touch(edge_idx);
-                }
+        }
+        if graph.ontology_rel_gate && graph.ontology.has_secondary_label_rules() {
+            let outgoing: Vec<petgraph::graph::EdgeIndex> = graph
+                .graph
+                .edges_directed(node_idx, petgraph::Direction::Outgoing)
+                .map(|er| er.id())
+                .collect();
+            for edge_idx in outgoing {
+                graph.note_ontology_edge_touch(edge_idx);
             }
         }
         stats.properties_set += 1;
@@ -2245,6 +2298,9 @@ fn execute_remove(
                     enforce_node_write_scope(graph, node_idx)?;
                     let key = graph.interner.get_or_intern(label);
                     if graph.remove_node_label(node_idx, key)? {
+                        if graph.ontology_tx_gate && graph.ontology.has_secondary_label_rules() {
+                            graph.note_tx_node_created(node_idx);
+                        }
                         note_incident_edges_for_label_remove(graph, node_idx);
                         stats.properties_removed += 1;
                     }
@@ -2258,7 +2314,7 @@ fn execute_remove(
 }
 
 fn note_incident_edges_for_label_remove(graph: &mut DirGraph, node_idx: NodeIndex) {
-    if !(graph.ontology_rel_gate && graph.ontology.has_any_label_classes()) {
+    if !(graph.ontology_rel_gate && graph.ontology.has_secondary_label_rules()) {
         return;
     }
     let incident: Vec<petgraph::graph::EdgeIndex> = graph

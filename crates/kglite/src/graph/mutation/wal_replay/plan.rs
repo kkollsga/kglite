@@ -226,6 +226,7 @@ impl ReplayPlan {
             | MutationOp::SetPropertyIndex { .. }
             | MutationOp::SetConstraint { .. }
             | MutationOp::SetIndexName { .. }
+            | MutationOp::SetManagedLabels { .. }
             | MutationOp::SetNodeTimeseries { .. }
             | MutationOp::SetTimeseriesConfig { .. }
             | MutationOp::SetEmbeddings { .. }
