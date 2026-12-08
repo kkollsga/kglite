@@ -92,4 +92,4 @@ format lifecycle. See the [C ABI guide](../../docs/rust/c-abi.md) and
 
 ## License
 
-MIT, matching the KGLite workspace.
+MIT OR Apache-2.0, matching the KGLite workspace.

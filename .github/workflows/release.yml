@@ -27,7 +27,8 @@ on:
     branches: [main]
     paths-ignore:
       - '**.md'
-      - 'LICENSE'
+      - 'LICENSE-MIT'
+      - 'LICENSE-APACHE'
       - 'docs/**'
   workflow_dispatch:
 
@@ -548,7 +549,8 @@ jobs:
         run: |
           set -euo pipefail
           sdist=$(ls dist/*.tar.gz)
-          test "$(tar -tzf "$sdist" | grep -c '/LICENSE$')" -ge 1
+          test "$(tar -tzf "$sdist" | grep -c '/LICENSE-MIT$')" -ge 1
+          test "$(tar -tzf "$sdist" | grep -c '/LICENSE-APACHE$')" -ge 1
           work=$(mktemp -d)
           tar -xzf "$sdist" -C "$work"
           cd "$work"/*/
@@ -642,7 +644,7 @@ jobs:
         working-directory: crates/kglite-cli
         run: maturin build --release --target ${{ matrix.target }} --out wheels
       - name: Verify wheel license metadata
-        run: python scripts/check_wheel_license.py --expected-name kglite-cli --license crates/kglite-cli/LICENSE "crates/kglite-cli/wheels/*.whl"
+        run: python scripts/check_wheel_license.py --expected-name kglite-cli --license-dir crates/kglite-cli "crates/kglite-cli/wheels/*.whl"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cli-wheels-${{ matrix.os }}-${{ matrix.target }}
@@ -680,7 +682,7 @@ jobs:
           working-directory: crates/kglite-cli
           args: --release --out wheels
       - name: Verify wheel license metadata
-        run: python scripts/check_wheel_license.py --expected-name kglite-cli --license crates/kglite-cli/LICENSE "crates/kglite-cli/wheels/*.whl"
+        run: python scripts/check_wheel_license.py --expected-name kglite-cli --license-dir crates/kglite-cli "crates/kglite-cli/wheels/*.whl"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cli-wheels-linux-${{ matrix.target }}
@@ -719,7 +721,7 @@ jobs:
           working-directory: crates/kglite-cli
           args: --release --out wheels
       - name: Verify wheel license metadata
-        run: python scripts/check_wheel_license.py --expected-name kglite-cli --license crates/kglite-cli/LICENSE "crates/kglite-cli/wheels/*.whl"
+        run: python scripts/check_wheel_license.py --expected-name kglite-cli --license-dir crates/kglite-cli "crates/kglite-cli/wheels/*.whl"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cli-wheels-linux-${{ matrix.target }}
@@ -788,7 +790,7 @@ jobs:
           set -euo pipefail
           NAME="kglite-bolt-server-v${{ needs.version-check.outputs.version }}-${{ matrix.target }}"
           mkdir -p "stage/$NAME" server-bins
-          cp "target/${{ matrix.target }}/release/kglite-bolt-server" LICENSE "stage/$NAME/"
+          cp "target/${{ matrix.target }}/release/kglite-bolt-server" LICENSE-MIT LICENSE-APACHE "stage/$NAME/"
           tar -C stage -czf "server-bins/$NAME.tar.gz" "$NAME"
           (cd server-bins && { sha256sum "$NAME.tar.gz" 2>/dev/null || shasum -a 256 "$NAME.tar.gz"; } > "$NAME.tar.gz.sha256")
       - name: Smoke the packaged binary

@@ -75,17 +75,20 @@ def main() -> int:
     if stale:
         errors.append(f"stale reviewed package entries: {sorted(stale)!r}")
 
-    root_license = (ROOT / "LICENSE").read_bytes()
-    for crate in PUBLISHED_CRATES:
-        crate_license = ROOT / "crates" / crate / "LICENSE"
-        if not crate_license.is_file() or crate_license.read_bytes() != root_license:
-            errors.append(f"crates/{crate}/LICENSE is missing or differs from root LICENSE")
+    for license_name in ("LICENSE-MIT", "LICENSE-APACHE"):
+        root_license = (ROOT / license_name).read_bytes()
+        for crate in PUBLISHED_CRATES:
+            crate_license = ROOT / "crates" / crate / license_name
+            if not crate_license.is_file() or crate_license.read_bytes() != root_license:
+                errors.append(f"crates/{crate}/{license_name} is missing or differs from root {license_name}")
 
     for pyproject in (ROOT / "pyproject.toml", ROOT / "crates" / "kglite-cli" / "pyproject.toml"):
-        if project_literal(pyproject, "license") != '"MIT"':
-            errors.append(f"{pyproject.relative_to(ROOT)}: project.license must be SPDX 'MIT'")
-        if project_literal(pyproject, "license-files") != '["LICENSE"]':
-            errors.append(f"{pyproject.relative_to(ROOT)}: project.license-files must include LICENSE")
+        if project_literal(pyproject, "license") != '"MIT OR Apache-2.0"':
+            errors.append(f"{pyproject.relative_to(ROOT)}: project.license must be SPDX 'MIT OR Apache-2.0'")
+        if project_literal(pyproject, "license-files") != '["LICENSE-MIT", "LICENSE-APACHE"]':
+            errors.append(
+                f"{pyproject.relative_to(ROOT)}: project.license-files must include LICENSE-MIT and LICENSE-APACHE"
+            )
 
     if errors:
         print("dependency license policy failed:", file=sys.stderr)

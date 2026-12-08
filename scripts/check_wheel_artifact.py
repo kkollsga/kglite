@@ -28,7 +28,7 @@ def _wheel_paths(arguments: list[str]) -> list[Path]:
 
 
 def inspect_wheel(path: Path) -> None:
-    inspect_wheel_license(path, expected_name="kglite", license_path=REPO_ROOT / "LICENSE")
+    inspect_wheel_license(path, expected_name="kglite", license_dir=REPO_ROOT)
     with zipfile.ZipFile(path) as wheel:
         names = wheel.namelist()
         extensions = [name for name in names if name.startswith("kglite/") and name.endswith((".so", ".pyd"))]

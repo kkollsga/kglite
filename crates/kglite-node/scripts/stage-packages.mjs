@@ -24,7 +24,7 @@ const stage = join(out, '.stage');
 rmSync(stage, { recursive: true, force: true });
 mkdirSync(stage, { recursive: true });
 for (const f of ['package.json', 'index.js', 'index.d.ts']) copyFileSync(join(crate, f), join(stage, f));
-copyFileSync(resolve(crate, '../../LICENSE'), join(stage, 'LICENSE'));
+for (const lic of ['LICENSE-MIT', 'LICENSE-APACHE']) copyFileSync(resolve(crate, '../..', lic), join(stage, lic));
 symlinkSync(join(crate, 'node_modules'), join(stage, 'node_modules'));
 
 const run = (cmd, args, cwd) => execFileSync(cmd, args, { cwd, stdio: 'inherit' });
@@ -57,7 +57,13 @@ for (const platform of platforms) {
   if (platformPkg.main !== file) throw new Error(`${platformPkg.name} main is ${platformPkg.main}, expected ${file}`);
   if (platformPkg.version !== version) throw new Error(`${platformPkg.name} version ${platformPkg.version} != ${version}`);
   copyFileSync(source, join(dir, file));
-  copyFileSync(join(stage, 'LICENSE'), join(dir, 'LICENSE'));
+  const platformFiles = new Set(platformPkg.files ?? [file]);
+  for (const lic of ['LICENSE-MIT', 'LICENSE-APACHE']) {
+    copyFileSync(join(stage, lic), join(dir, lic));
+    platformFiles.add(lic);
+  }
+  platformPkg.files = [...platformFiles];
+  writeFileSync(join(dir, 'package.json'), JSON.stringify(platformPkg, null, 2) + '\n');
   optional[platformPkg.name] = version;
   run('npm', ['pack', '--pack-destination', out], dir);
 }

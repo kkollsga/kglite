@@ -157,6 +157,15 @@ Internal refactors, CI-only work, tests, and formatting do not need entries.
 For a multi-phase change, make one green commit per phase. Each phase must pass
 `cargo build --lib`, its focused tests, and `make lint` before committing.
 
+## Licensing of contributions
+
+KGLite is dual-licensed under `MIT OR Apache-2.0`. Unless you explicitly state
+otherwise, any contribution intentionally submitted for inclusion in the work by
+you, as defined in the Apache-2.0 license, is dual licensed under
+[LICENSE-MIT](https://github.com/kkollsga/kglite/blob/main/LICENSE-MIT) and
+[LICENSE-APACHE](https://github.com/kkollsga/kglite/blob/main/LICENSE-APACHE),
+without any additional terms or conditions.
+
 ## Maintainer release checklist
 
 The workspace version in the root `Cargo.toml` is the single version source.

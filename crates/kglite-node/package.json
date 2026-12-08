@@ -4,14 +4,16 @@
   "description": "Node.js binding for kglite, the embedded graph database with Cypher.",
   "main": "index.js",
   "types": "index.d.ts",
-  "license": "MIT",
+  "license": "MIT OR Apache-2.0",
   "repository": "https://github.com/kkollsga/kglite",
   "engines": {
     "node": ">= 20"
   },
   "files": [
     "index.js",
-    "index.d.ts"
+    "index.d.ts",
+    "LICENSE-MIT",
+    "LICENSE-APACHE"
   ],
   "napi": {
     "binaryName": "kglite-node",

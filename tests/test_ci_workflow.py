@@ -1051,7 +1051,8 @@ def test_sdist_is_built_and_proven_usable() -> None:
     _assert_runs(sdist, "maturin sdist --out dist")
     _assert_runs(sdist, 'tar -xzf "$sdist" -C "$work"')
     _assert_runs(sdist, "cargo metadata --format-version 1 > /dev/null")
-    _assert_runs(sdist, 'test "$(tar -tzf "$sdist" | grep -c \'/LICENSE$\')" -ge 1')
+    _assert_runs(sdist, 'test "$(tar -tzf "$sdist" | grep -c \'/LICENSE-MIT$\')" -ge 1')
+    _assert_runs(sdist, 'test "$(tar -tzf "$sdist" | grep -c \'/LICENSE-APACHE$\')" -ge 1')
 
 
 def test_pypi_publishes_can_use_trusted_publishing() -> None:

@@ -225,7 +225,7 @@ tasks.jar {
     // The repo's licence travels inside the artifact, not only in the POM: the
     // JAR bundles compiled Rust, and a redistributor unpacking it has to find
     // the terms without going back to a URL.
-    from(File(workspaceRoot, "LICENSE")) { into("META-INF") }
+    from(File(workspaceRoot, "LICENSE-MIT"), File(workspaceRoot, "LICENSE-APACHE")) { into("META-INF") }
 }
 
 // The test classpath carries the same tree, so `NativeLibraryTest` extracts
@@ -363,11 +363,16 @@ mavenPublishing {
         url = "https://github.com/kkollsga/kglite"
         licenses {
             license {
-                // Matches the repo's own LICENSE (MIT). Central rejects a POM
-                // with no licence block, and a licence here that disagreed with
-                // the file in the JAR would be worse than either alone.
+                // Matches the repo's dual license (MIT OR Apache-2.0). Central
+                // rejects a POM with no licence block, and a licence here that
+                // disagreed with the files in the JAR would be worse than either alone.
                 name = "MIT License"
-                url = "https://github.com/kkollsga/kglite/blob/main/LICENSE"
+                url = "https://github.com/kkollsga/kglite/blob/main/LICENSE-MIT"
+                distribution = "repo"
+            }
+            license {
+                name = "Apache License, Version 2.0"
+                url = "https://github.com/kkollsga/kglite/blob/main/LICENSE-APACHE"
                 distribution = "repo"
             }
         }

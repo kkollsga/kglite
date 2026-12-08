@@ -2,7 +2,7 @@
 
 [![crates.io](https://img.shields.io/crates/v/kglite)](https://crates.io/crates/kglite)
 [![docs.rs](https://img.shields.io/docsrs/kglite)](https://docs.rs/kglite)
-[![License: MIT](https://img.shields.io/crates/l/kglite)](https://github.com/kkollsga/kglite/blob/main/LICENSE)
+[![License: MIT OR Apache-2.0](https://img.shields.io/crates/l/kglite)](https://github.com/kkollsga/kglite/blob/main/LICENSE-MIT)
 
 **Pure-Rust knowledge graph engine** — Cypher pipeline,
 snapshot/working CoW transactions, columnar properties over memory /
@@ -184,4 +184,4 @@ move freely between minor releases.
 
 ## License
 
-MIT — see [LICENSE](https://github.com/kkollsga/kglite/blob/main/LICENSE).
+Dual-licensed under [MIT](https://github.com/kkollsga/kglite/blob/main/LICENSE-MIT) or [Apache-2.0](https://github.com/kkollsga/kglite/blob/main/LICENSE-APACHE), at your option.
