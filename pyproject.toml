@@ -7,8 +7,8 @@ name = "kglite"
 description = "Embedded Cypher knowledge graph for Python with a bundled MCP server and describe() schema for LLM agents"
 readme = "README.md"
 requires-python = ">=3.12"
-license = "MIT"
-license-files = ["LICENSE"]
+license = "MIT OR Apache-2.0"
+license-files = ["LICENSE-MIT", "LICENSE-APACHE"]
 authors = [
     {name = "Kristian dF Kollsgård", email = "kkollsg@gmail.com"}
 ]

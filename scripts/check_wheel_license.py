@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify that built wheels carry KGLite's declared MIT license."""
+"""Verify that built wheels carry KGLite's declared MIT OR Apache-2.0 license."""
 
 from __future__ import annotations
 
@@ -26,9 +26,13 @@ def wheel_paths(arguments: list[str]) -> list[Path]:
     return sorted({path for path in paths if path.suffix == ".whl"})
 
 
-def inspect_wheel_license(path: Path, *, expected_name: str, license_path: Path) -> None:
-    """Require exact MIT metadata and an exact copy of the source LICENSE."""
-    expected_license = license_path.read_bytes()
+EXPECTED_EXPRESSION = "MIT OR Apache-2.0"
+EXPECTED_LICENSE_FILES = ("LICENSE-MIT", "LICENSE-APACHE")
+
+
+def inspect_wheel_license(path: Path, *, expected_name: str, license_dir: Path) -> None:
+    """Require exact MIT OR Apache-2.0 metadata and exact copies of the source license files."""
+    expected_licenses = {name: (license_dir / name).read_bytes() for name in EXPECTED_LICENSE_FILES}
     with zipfile.ZipFile(path) as wheel:
         names = wheel.namelist()
         metadata_files = [name for name in names if name.endswith(".dist-info/METADATA")]
@@ -38,24 +42,36 @@ def inspect_wheel_license(path: Path, *, expected_name: str, license_path: Path)
         metadata = BytesParser(policy=policy.default).parsebytes(wheel.read(metadata_files[0]))
         if metadata.get_all("Name", []) != [expected_name]:
             raise ValueError(f"expected Name: {expected_name}")
-        if metadata.get_all("License-Expression", []) != ["MIT"]:
-            raise ValueError("expected License-Expression: MIT")
-        if metadata.get_all("License-File", []) != ["LICENSE"]:
-            raise ValueError("expected License-File: LICENSE")
+        if metadata.get_all("License-Expression", []) != [EXPECTED_EXPRESSION]:
+            raise ValueError(f"expected License-Expression: {EXPECTED_EXPRESSION}")
+        actual_license_files = metadata.get_all("License-File", [])
+        if len(actual_license_files) != len(EXPECTED_LICENSE_FILES) or set(actual_license_files) != set(
+            EXPECTED_LICENSE_FILES
+        ):
+            raise ValueError(
+                f"expected License-File entries {list(EXPECTED_LICENSE_FILES)}, found {actual_license_files}"
+            )
 
-        license_files = [name for name in names if name.endswith(".dist-info/licenses/LICENSE")]
-        if len(license_files) != 1:
-            raise ValueError(f"expected one .dist-info/licenses/LICENSE, found {len(license_files)}")
-        if wheel.read(license_files[0]) != expected_license:
-            raise ValueError(f"embedded LICENSE differs from {license_path}")
+        for filename, expected_bytes in expected_licenses.items():
+            suffix = f".dist-info/licenses/{filename}"
+            matches = [name for name in names if name.endswith(suffix)]
+            if len(matches) != 1:
+                raise ValueError(f"expected one {suffix}, found {len(matches)}")
+            if wheel.read(matches[0]) != expected_bytes:
+                raise ValueError(f"embedded {filename} differs from {license_dir / filename}")
 
-    print(f"{path}: {expected_name}; MIT metadata+LICENSE=verified")
+    print(f"{path}: {expected_name}; {EXPECTED_EXPRESSION} metadata+licenses=verified")
 
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--expected-name", required=True, help="exact distribution Name from METADATA")
-    parser.add_argument("--license", type=Path, default=Path("LICENSE"), help="checked-in LICENSE to compare")
+    parser.add_argument(
+        "--license-dir",
+        type=Path,
+        default=Path("."),
+        help="directory containing checked-in LICENSE-MIT and LICENSE-APACHE to compare",
+    )
     parser.add_argument("wheels", nargs="+", help="wheel paths or quoted glob patterns")
     return parser
 
@@ -70,7 +86,7 @@ def main(arguments: list[str] | None = None) -> int:
     failed = False
     for path in paths:
         try:
-            inspect_wheel_license(path, expected_name=args.expected_name, license_path=args.license)
+            inspect_wheel_license(path, expected_name=args.expected_name, license_dir=args.license_dir)
         except (OSError, ValueError, zipfile.BadZipFile) as error:
             failed = True
             print(f"error: {path}: {error}", file=sys.stderr)

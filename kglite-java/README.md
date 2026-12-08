@@ -931,4 +931,4 @@ it after a reviewed header change with
 
 ## License
 
-MIT, the same as the engine.
+MIT OR Apache-2.0, the same as the engine.

@@ -4,14 +4,14 @@
 [![Python versions](https://img.shields.io/pypi/pyversions/kglite)](https://pypi.org/project/kglite/)
 [![crates.io](https://img.shields.io/crates/v/kglite)](https://crates.io/crates/kglite)
 [![docs.rs](https://img.shields.io/docsrs/kglite)](https://docs.rs/kglite)
-[![License: MIT](https://img.shields.io/pypi/l/kglite)](https://github.com/kkollsga/kglite/blob/main/LICENSE)
+[![License: MIT OR Apache-2.0](https://img.shields.io/pypi/l/kglite)](https://github.com/kkollsga/kglite/blob/main/LICENSE-MIT)
 [![Docs](https://img.shields.io/readthedocs/kglite)](https://kglite.readthedocs.io)
 
 KGLite is an embedded, Cypher-queryable knowledge graph for Python and Rust.
 The same graph can serve an application, an analyst, or an LLM agent.
 The Python wheel has no required Python runtime dependencies. The graph engine
 runs in-process without an external database service. Every crate ships under
-MIT. If you are embedding a graph engine in something you distribute, see
+MIT OR Apache-2.0. If you are embedding a graph engine in something you distribute, see
 **[Licensing and embedded distribution](#licensing-and-embedded-distribution)**.
 
 ## Quick Start
@@ -345,7 +345,7 @@ versioned on its own cadence. Three build graphs it serves; one looks at them:
 | **Declared semantics + data-quality gate** | ✅ (`define_ontology`, audit scorecard, build gate) | typed schema pins edge endpoints | no         | no                 | constraint DDL         |
 | **As-of temporal filtering**               | ✅ (`valid_at` on nodes + edges)   | manual                                              | manual             | manual             | manual                 |
 | **Embeddable in Rust** (no Python in build) | pure-Rust [`kglite`](https://crates.io/crates/kglite) crate | [`lbug`](https://crates.io/crates/lbug) bindings to the C++ engine | no | ✅ | no |
-| **License**                                | MIT                               | MIT                                                 | BSD-3              | Apache-2           | GPLv3 Community; commercial Enterprise |
+| **License**                                | MIT OR Apache-2.0                 | MIT                                                 | BSD-3              | Apache-2           | GPLv3 Community; commercial Enterprise |
 
 ("manual" = expressible in application code or a `WHERE` clause, but no engine
 primitive. The KGLite row refers specifically to its class-forest ontology,
@@ -457,10 +457,11 @@ feed with a runnable example.
 
 ## Licensing and embedded distribution
 
-**kglite is MIT-licensed throughout: every crate in the workspace ships under
-MIT.** There is no separate commercial tier, no development/production
-distinction, and no copyleft obligation attached to shipping it. If you can use
-kglite, you can distribute it inside your own product.
+**kglite is dual-licensed under MIT OR Apache-2.0 throughout: every crate in the
+workspace ships under either license, at your option.** There is no separate
+commercial tier, no development/production distinction, and no copyleft
+obligation attached to shipping it. If you can use kglite, you can distribute
+it inside your own product.
 
 One honest qualification about the *default* build: the optional `fastembed`
 backend is off by default everywhere. Neither the published wheel nor the
@@ -684,6 +685,16 @@ disk backends, and again with every optimiser pass disabled.
 
 ## License
 
-MIT. See [LICENSE](https://github.com/kkollsga/kglite/blob/main/LICENSE), and
-[Licensing and embedded distribution](#licensing-and-embedded-distribution) for
-what that means when kglite ships inside a product you distribute.
+Licensed under either of
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](https://github.com/kkollsga/kglite/blob/main/LICENSE-APACHE) or http://www.apache.org/licenses/LICENSE-2.0)
+- MIT license ([LICENSE-MIT](https://github.com/kkollsga/kglite/blob/main/LICENSE-MIT) or http://opensource.org/licenses/MIT)
+
+at your option. See [Licensing and embedded distribution](#licensing-and-embedded-distribution)
+for what that means when kglite ships inside a product you distribute.
+
+### Contribution
+
+Unless you explicitly state otherwise, any contribution intentionally submitted
+for inclusion in the work by you, as defined in the Apache-2.0 license, shall be
+dual licensed as above, without any additional terms or conditions.

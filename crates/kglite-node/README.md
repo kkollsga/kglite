@@ -32,4 +32,4 @@ TypeScript types ship with the package.
 
 ## License
 
-MIT
+MIT OR Apache-2.0

@@ -1,7 +1,7 @@
 # kglite-bolt-server
 
 [![crates.io](https://img.shields.io/crates/v/kglite-bolt-server)](https://crates.io/crates/kglite-bolt-server)
-[![License: MIT](https://img.shields.io/crates/l/kglite-bolt-server)](https://github.com/kkollsga/kglite/blob/main/LICENSE)
+[![License: MIT OR Apache-2.0](https://img.shields.io/crates/l/kglite-bolt-server)](https://github.com/kkollsga/kglite/blob/main/LICENSE-MIT)
 
 **Bolt v5.x protocol server for [kglite](https://crates.io/crates/kglite)
 knowledge graphs.** A pure-Rust single binary speaking the Bolt wire protocol.
@@ -185,4 +185,4 @@ gates on it and the compatibility claim should travel no further than needed.
 
 ## License
 
-MIT — see [LICENSE](https://github.com/kkollsga/kglite/blob/main/LICENSE).
+Dual-licensed under [MIT](https://github.com/kkollsga/kglite/blob/main/LICENSE-MIT) or [Apache-2.0](https://github.com/kkollsga/kglite/blob/main/LICENSE-APACHE), at your option.

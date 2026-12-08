@@ -161,8 +161,9 @@ def _write_fake_wheel(
     *,
     distribution: str = "kglite",
     include_extension: bool = True,
-    license_expression: str = "MIT",
-    license_bytes: bytes | None = None,
+    license_expression: str = "MIT OR Apache-2.0",
+    mit_bytes: bytes | None = None,
+    apache_bytes: bytes | None = None,
 ) -> None:
     dist_info = f"{distribution}-0.0.0.dist-info"
     with zipfile.ZipFile(path, "w") as wheel:
@@ -182,14 +183,19 @@ def _write_fake_wheel(
                     f"Name: {distribution}",
                     "Version: 0.0.0",
                     f"License-Expression: {license_expression}",
-                    "License-File: LICENSE",
+                    "License-File: LICENSE-MIT",
+                    "License-File: LICENSE-APACHE",
                     "",
                 ]
             ),
         )
         wheel.writestr(
-            f"{dist_info}/licenses/LICENSE",
-            license_bytes if license_bytes is not None else (REPO_ROOT / "LICENSE").read_bytes(),
+            f"{dist_info}/licenses/LICENSE-MIT",
+            mit_bytes if mit_bytes is not None else (REPO_ROOT / "LICENSE-MIT").read_bytes(),
+        )
+        wheel.writestr(
+            f"{dist_info}/licenses/LICENSE-APACHE",
+            apache_bytes if apache_bytes is not None else (REPO_ROOT / "LICENSE-APACHE").read_bytes(),
         )
 
 
@@ -242,7 +248,7 @@ def test_wheel_license_checker_accepts_exact_metadata_and_bytes(tmp_path: Path) 
     result = _run_license_checker(wheel)
 
     assert result.returncode == 0
-    assert "MIT metadata+LICENSE=verified" in result.stdout
+    assert "MIT OR Apache-2.0 metadata+licenses=verified" in result.stdout
 
 
 def test_wheel_license_checker_rejects_wrong_distribution(tmp_path: Path) -> None:
@@ -262,17 +268,21 @@ def test_wheel_license_checker_rejects_wrong_expression(tmp_path: Path) -> None:
     result = _run_license_checker(wheel)
 
     assert result.returncode == 1
-    assert "expected License-Expression: MIT" in result.stderr
+    assert "expected License-Expression: MIT OR Apache-2.0" in result.stderr
 
 
 def test_wheel_license_checker_rejects_changed_license(tmp_path: Path) -> None:
-    wheel = tmp_path / "changed-license.whl"
-    _write_fake_wheel(wheel, license_bytes=b"not the project license")
+    wheel_mit = tmp_path / "changed-mit.whl"
+    _write_fake_wheel(wheel_mit, mit_bytes=b"not the project license")
+    result_mit = _run_license_checker(wheel_mit)
+    assert result_mit.returncode == 1
+    assert "embedded LICENSE-MIT differs" in result_mit.stderr
 
-    result = _run_license_checker(wheel)
-
-    assert result.returncode == 1
-    assert "embedded LICENSE differs" in result.stderr
+    wheel_apache = tmp_path / "changed-apache.whl"
+    _write_fake_wheel(wheel_apache, apache_bytes=b"not the project license")
+    result_apache = _run_license_checker(wheel_apache)
+    assert result_apache.returncode == 1
+    assert "embedded LICENSE-APACHE differs" in result_apache.stderr
 
 
 def test_wheel_license_checker_rejects_duplicate_metadata(tmp_path: Path) -> None:

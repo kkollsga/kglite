@@ -1,4 +1,4 @@
-"""Distribution artifacts retain KGLite's MIT notice and SPDX metadata."""
+"""Distribution artifacts retain KGLite's MIT OR Apache-2.0 notices and SPDX metadata."""
 
 from __future__ import annotations
 
@@ -16,7 +16,9 @@ def test_every_crate_package_includes_license():
             cwd=ROOT,
             text=True,
         )
-        assert "LICENSE" in output.splitlines(), f"{crate} package omits LICENSE"
+        listed = set(output.splitlines())
+        assert "LICENSE-MIT" in listed, f"{crate} package omits LICENSE-MIT"
+        assert "LICENSE-APACHE" in listed, f"{crate} package omits LICENSE-APACHE"
 
 
 def test_dependency_license_policy_gate():

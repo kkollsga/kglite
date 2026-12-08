@@ -1,7 +1,7 @@
 # kglite-mcp-server
 
 [![crates.io](https://img.shields.io/crates/v/kglite-mcp-server)](https://crates.io/crates/kglite-mcp-server)
-[![License: MIT](https://img.shields.io/crates/l/kglite-mcp-server)](https://github.com/kkollsga/kglite/blob/main/LICENSE)
+[![License: MIT OR Apache-2.0](https://img.shields.io/crates/l/kglite-mcp-server)](https://github.com/kkollsga/kglite/blob/main/LICENSE-MIT)
 
 **MCP (Model Context Protocol) server for
 [kglite](https://crates.io/crates/kglite) knowledge graphs.**
@@ -120,4 +120,4 @@ Reach for the **Python script** when you want the YAML-manifest
 
 ## License
 
-MIT — see [LICENSE](https://github.com/kkollsga/kglite/blob/main/LICENSE).
+Dual-licensed under [MIT](https://github.com/kkollsga/kglite/blob/main/LICENSE-MIT) or [Apache-2.0](https://github.com/kkollsga/kglite/blob/main/LICENSE-APACHE), at your option.

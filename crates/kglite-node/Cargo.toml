@@ -4,7 +4,7 @@ version.workspace = true
 edition = "2021"
 rust-version.workspace = true
 authors = ["Kristian dF Kollsgård <kkollsg@gmail.com>"]
-license = "MIT"
+license = "MIT OR Apache-2.0"
 description = "Node.js binding for kglite (napi-rs over kglite::api). Distributed on npm, not crates.io."
 repository = "https://github.com/kkollsga/kglite"
 # Shipped via npm (`publish_node.yml`); `cargo publish` must never see it, which

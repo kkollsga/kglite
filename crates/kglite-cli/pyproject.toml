@@ -6,8 +6,8 @@ build-backend = "maturin"
 name = "kglite-cli"
 description = "Pure-Rust KGLite CLI: an interactive Cypher shell for .kgl knowledge graphs."
 readme = "README.md"
-license = "MIT"
-license-files = ["LICENSE"]
+license = "MIT OR Apache-2.0"
+license-files = ["LICENSE-MIT", "LICENSE-APACHE"]
 requires-python = ">=3.12"
 keywords = ["cypher", "repl", "shell", "knowledge-graph", "kglite"]
 classifiers = [
