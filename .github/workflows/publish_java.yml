@@ -1,21 +1,19 @@
 name: Publish Java
 
-# Triggered by an explicit workflow_dispatch from release.yml's tag-release
-# job, after it creates the release tag. The tag trigger below still exists
-# for a hand-pushed tag, but it CANNOT fire from the release train: the train's
-# tag is created with GITHUB_TOKEN, and events created with GITHUB_TOKEN never
-# trigger other workflows (it never has fired — 0.15.9's Java publish was a
-# manual dispatch, and 0.15.10's tag fired nothing until re-dispatched). The
-# dispatch chain is the signal; the tag-vs-Cargo.toml check below is what
-# keeps it honest either way.
+# Runs on a twice-monthly schedule (2nd and 16th at 06:00 UTC, starting
+# 2027-01-02) rather than on every release.yml train run: each fat JAR bundles
+# all four native libraries (~31 MB), so capping Maven Central publication at
+# <= 2 releases (~62 MB) per month stays safely under Sonatype Central Portal's
+# monthly release-size quota (and 2nd gives a 24h buffer past the 1st-of-month
+# reset). On schedule, version-check resolves the latest semver v* tag, probes
+# repo1.maven.org for its POM, and skips all native builds when already live.
 #
-# Release-time verification (the `release` skill's step 11) is conditional on
-# the same gate this workflow uses. Until JAVA_CENTRAL_PUBLISH_ENABLED is
-# 'true', a release that ships no Java artifact is the expected outcome and not
-# a failure; once it is, Central must show the version at
-# https://repo1.maven.org/maven2/io/github/kkollsga/kglite/<version>/ — allowing
-# for the portal's asynchronous release, which can lag by tens of minutes.
+# Manual workflow_dispatch and hand-pushed v* tags remain supported for ad-hoc
+# releases. Until JAVA_CENTRAL_PUBLISH_ENABLED is 'true', a run still builds,
+# tests and uploads the JAR without deploying to Central.
 on:
+  schedule:
+    - cron: '0 6 2,16 * *'
   push:
     tags: ['v*']
   workflow_dispatch:
@@ -37,6 +35,76 @@ env:
   RUST_STABLE: "stable"
 
 jobs:
+  # Fast pre-check before spinning up four native builds: on schedule, enforce
+  # the 2027-01-02 start date, pick the latest semver v* tag, and probe Maven
+  # Central so already-published versions burn zero build minutes.
+  version-check:
+    name: Check latest tag against Maven Central
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      should_build: ${{ steps.check.outputs.should_build }}
+      ref: ${{ steps.check.outputs.ref }}
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Resolve target release and probe Maven Central
+        id: check
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_EVENT_NAME}" = "schedule" ]; then
+            TODAY=$(date -u +%Y-%m-%d)
+            if [[ "$TODAY" < "2027-01-02" ]]; then
+              echo "::notice::Scheduled Java publish begins 2027-01-02 (today is $TODAY UTC); skipping."
+              echo "should_build=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+
+            TAG=$(git tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)
+            if [ -z "$TAG" ]; then
+              echo "::error::no semver v* release tag found"
+              exit 1
+            fi
+            VERSION=$(git show "$TAG:Cargo.toml" | grep -m 1 '^version' | cut -d '"' -f 2)
+            if ! printf '%s\n' "$VERSION" | grep -Eq '^[0-9]+[.][0-9]+[.][0-9]+'; then
+              echo "::error::could not read a version from $TAG:Cargo.toml (got '$VERSION')"
+              exit 1
+            fi
+            TAG_VERSION="${TAG#v}"
+            if [ "$VERSION" != "$TAG_VERSION" ]; then
+              echo "::error::tag $TAG does not match its workspace version $VERSION"
+              exit 1
+            fi
+            REF="refs/tags/$TAG"
+
+            POM_URL="https://repo1.maven.org/maven2/io/github/kkollsga/kglite/${VERSION}/kglite-${VERSION}.pom"
+            HTTP_CODE=$(curl -sS --retry 3 --retry-delay 5 -o /dev/null -w '%{http_code}' "$POM_URL")
+            if [ "$HTTP_CODE" = "200" ]; then
+              echo "::notice::io.github.kkollsga:kglite:${VERSION} is already on Maven Central; skipping."
+              echo "should_build=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            elif [ "$HTTP_CODE" != "404" ]; then
+              echo "::error::unexpected HTTP $HTTP_CODE checking $POM_URL"
+              exit 1
+            fi
+            echo "io.github.kkollsga:kglite:${VERSION} not on Maven Central (HTTP 404); building from $REF"
+          else
+            VERSION=$(grep -m 1 '^version' Cargo.toml | cut -d '"' -f 2)
+            if ! printf '%s\n' "$VERSION" | grep -Eq '^[0-9]+[.][0-9]+[.][0-9]+'; then
+              echo "::error::could not read a version from Cargo.toml (got '$VERSION')"
+              exit 1
+            fi
+            REF="${GITHUB_REF}"
+          fi
+
+          echo "should_build=true" >> "$GITHUB_OUTPUT"
+          echo "ref=$REF" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
   # Four natives, one per bundled platform. `darwin-x86_64` is deliberately
   # absent: there is no Intel macOS runner here, and a cross-build nothing ever
   # executes is a worse answer than the loader's error naming
@@ -54,6 +122,8 @@ jobs:
   # the manylinux2014 image predates the glibc the runner's node actions need.
   build-native:
     name: Build native - ${{ matrix.platform }}
+    needs: [version-check]
+    if: needs.version-check.outputs.should_build == 'true'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
@@ -75,6 +145,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.version-check.outputs.ref }}
       - name: Install Rust
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
@@ -150,11 +222,14 @@ jobs:
   # failure.
   assemble:
     name: Assemble, verify and publish
-    needs: [build-native]
+    needs: [version-check, build-native]
+    if: needs.version-check.outputs.should_build == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.version-check.outputs.ref }}
 
       - name: Check the tag matches the workspace version
         if: startsWith(github.ref, 'refs/tags/v')

@@ -1010,7 +1010,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
-      actions: write  # Dispatch publish_java.yml / publish_node.yml (tag events from GITHUB_TOKEN can't)
+      actions: write  # Dispatch publish_node.yml (tag events from GITHUB_TOKEN can't)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Download the published wheels for the release assets
@@ -1075,25 +1075,19 @@ jobs:
           tag_name: v${{ needs.version-check.outputs.version }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Dispatch Java publish
-        # The v* tag above is created with GITHUB_TOKEN, and events created
-        # with GITHUB_TOKEN never trigger other workflows — so
-        # publish_java.yml's tag trigger cannot fire from a release train run
-        # (it never has; 0.15.9's Java publish was a manual dispatch, and
-        # 0.15.10's tag fired nothing). workflow_dispatch via the API is
-        # exempt from that recursion guard, so the train dispatches
-        # explicitly. publish_java.yml's own gates (tag-vs-Cargo.toml,
-        # JAVA_CENTRAL_PUBLISH_ENABLED) still decide whether it deploys.
-        run: gh workflow run publish_java.yml --repo "$GITHUB_REPOSITORY"
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Dispatch Node publish
-        # Same GITHUB_TOKEN recursion guard as the Java dispatch above. Run on
-        # the release tag itself (`--ref`), so the packages are built from the
-        # exact tagged tree and publish_node.yml's tag-vs-Cargo.toml check is
-        # meaningful. Its own gates (NPM_PUBLISH_ENABLED, v* tag ref) still
-        # decide whether it publishes; the trusted publisher on npm is bound to
-        # the workflow file name publish_node.yml.
+        # The v* tag above is created with GITHUB_TOKEN, and events created with
+        # GITHUB_TOKEN never trigger other workflows — workflow_dispatch via the
+        # API is exempt from that recursion guard. Run on the release tag itself
+        # (`--ref`), so the packages are built from the exact tagged tree and
+        # publish_node.yml's tag-vs-Cargo.toml check is meaningful. Its own
+        # gates (NPM_PUBLISH_ENABLED, v* tag ref) still decide whether it
+        # publishes; the trusted publisher on npm is bound to the workflow file
+        # name publish_node.yml.
+        #
+        # Java is deliberately NOT dispatched here: Maven Central enforces a
+        # monthly release-size quota (~31 MB per fat JAR), so publish_java.yml
+        # runs on its own twice-monthly schedule (2nd and 16th) instead.
         run: gh workflow run publish_node.yml --repo "$GITHUB_REPOSITORY" --ref "v${{ needs.version-check.outputs.version }}"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

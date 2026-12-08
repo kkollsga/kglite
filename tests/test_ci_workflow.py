@@ -2731,6 +2731,34 @@ def test_node_artifact_uploads_cannot_be_empty() -> None:
         assert (step.get("with") or {}).get("if-no-files-found") == "error", job_name
 
 
+def test_java_publish_is_scheduled_twice_monthly_and_decoupled_from_release_train() -> None:
+    """Java fat JARs (~31 MB) stay under Maven Central's monthly quota via a 2nd/16th schedule."""
+    tag_release = _release_job("tag-release")
+    java_dispatches = [c for c in _command_lines(tag_release) if "publish_java.yml" in c]
+    assert not java_dispatches, f"release.yml still dispatches publish_java.yml on every release: {java_dispatches}"
+
+    triggers = JAVA.get("on", JAVA.get(True))
+    schedules = triggers.get("schedule") or []
+    assert any(entry.get("cron") == "0 6 2,16 * *" for entry in schedules), (
+        f"publish_java.yml must schedule 2nd and 16th of each month; got {schedules!r}"
+    )
+
+    vc = _java_job("version-check")
+    vc_script = "\n".join(_command_lines(vc))
+    assert "2027-01-02" in vc_script, "version-check must enforce the 2027-01-02 start date"
+    assert "repo1.maven.org/maven2/io/github/kkollsga/kglite/" in vc_script
+    assert "should_build=false" in vc_script and "should_build=true" in vc_script
+    assert "HTTP_CODE" in vc_script and "exit 1" in vc_script
+
+    for job_name in ("build-native", "assemble"):
+        job = _java_job(job_name)
+        assert "version-check" in (job.get("needs") or []), f"{job_name} must need version-check"
+        assert "needs.version-check.outputs.should_build == 'true'" in str(job.get("if", ""))
+        checkouts = _steps_using(job, "actions/checkout@")
+        assert len(checkouts) == 1
+        assert (checkouts[0].get("with") or {}).get("ref") == "${{ needs.version-check.outputs.ref }}"
+
+
 def test_node_publish_is_dispatched_by_the_release_train_on_the_tag() -> None:
     tag_release = _release_job("tag-release")
     dispatches = [c for c in _command_lines(tag_release) if "publish_node.yml" in c]
