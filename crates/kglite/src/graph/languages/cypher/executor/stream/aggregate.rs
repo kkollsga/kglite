@@ -101,7 +101,8 @@ struct DistinctValues {
 impl DistinctValues {
     /// Returns true when `value` had not been seen before.
     fn insert(&mut self, value: Value) -> bool {
-        if self.seen.insert(value.clone()) {
+        let key = crate::graph::core::filtering::canonical_distinct_key(value.clone());
+        if self.seen.insert(key) {
             self.order.push(value);
             true
         } else {
@@ -510,7 +511,8 @@ pub fn apply<'q>(
                         GroupKeyPart::Resolved(v) => v.clone(),
                     })
                     .collect();
-                let idx = match group_index_map.get(&resolved) {
+                let hash_key = crate::graph::core::filtering::canonical_distinct_keys(&resolved);
+                let idx = match group_index_map.get(&hash_key) {
                     Some(&idx) => idx,
                     None => {
                         let idx = groups.len();
@@ -518,7 +520,7 @@ pub fn apply<'q>(
                         // Capture this first row's bindings for every variable
                         // the grouping keys read.
                         carry_group_bindings(&carried_vars, &row, &mut acc.carried);
-                        group_index_map.insert(resolved.clone(), idx);
+                        group_index_map.insert(hash_key, idx);
                         groups.push((resolved, acc));
                         idx
                     }
@@ -587,7 +589,11 @@ pub fn apply<'q>(
         output_rows.retain(|row| {
             let key: Vec<Value> = columns
                 .iter()
-                .map(|c| row.projected.get(c).cloned().unwrap_or(Value::Null))
+                .map(|c| {
+                    crate::graph::core::filtering::canonical_distinct_key(
+                        row.projected.get(c).cloned().unwrap_or(Value::Null),
+                    )
+                })
                 .collect();
             seen.insert(key)
         });

@@ -123,8 +123,8 @@ impl DirGraph {
         let Some(index) = self.rel.indices.get(key) else {
             return Ok(None);
         };
-        let mut repeated = 0usize;
-        let mut sample: Option<Value> = None;
+        let mut counts: rustc_hash::FxHashMap<Value, (usize, Value)> =
+            rustc_hash::FxHashMap::default();
         for (visited, (value, members)) in index.iter().enumerate() {
             if visited % 4096 == 0 && interrupt.exceeded() {
                 return Err(RelDeclarationError::Interrupted(format!(
@@ -134,9 +134,16 @@ impl DirGraph {
                     key.0, key.1
                 )));
             }
-            if members.len() > 1 {
+            let canon = crate::graph::core::filtering::canonical_distinct_key(value.clone());
+            let entry = counts.entry(canon).or_insert_with(|| (0, value.clone()));
+            entry.0 += members.len();
+        }
+        let mut repeated = 0usize;
+        let mut sample: Option<Value> = None;
+        for (_, (count, first_value)) in counts {
+            if count > 1 {
                 repeated += 1;
-                sample.get_or_insert_with(|| value.clone());
+                sample.get_or_insert(first_value);
             }
         }
         Ok(sample.map(|sample| {
@@ -175,15 +182,29 @@ impl DirGraph {
         except: Option<EdgeIndex>,
     ) -> Option<EdgeIndex> {
         let key = (rel_type.to_string(), property.to_string());
-        let members = self.rel.indices.get(&key)?.get(value)?;
-        members
-            .iter()
-            .map(|member| slot_edge(*member))
-            .find(|edge| {
-                Some(*edge) != except
-                    && self.edge_is_of_type(*edge, rel_type)
-                    && self.read_edge_value(*edge, property).as_ref() == Some(value)
-            })
+        let idx_map = self.rel.indices.get(&key)?;
+        let canon = crate::graph::core::filtering::canonical_distinct_key_ref(value);
+        let check_members = |members: &[petgraph::graph::NodeIndex]| -> Option<EdgeIndex> {
+            members
+                .iter()
+                .map(|member| slot_edge(*member))
+                .find(|edge| {
+                    Some(*edge) != except
+                        && self.edge_is_of_type(*edge, rel_type)
+                        && self
+                            .read_edge_value(*edge, property)
+                            .as_ref()
+                            .is_some_and(|v| {
+                                crate::graph::core::filtering::canonical_distinct_key_ref(v)
+                                    == canon
+                            })
+                })
+        };
+        if let Some(found) = idx_map.get(value).and_then(|m| check_members(m)) {
+            return Some(found);
+        }
+        let alt = crate::graph::core::filtering::alt_int_value_spelling(value)?;
+        idx_map.get(&alt).and_then(|m| check_members(m))
     }
 
     fn edge_is_of_type(&self, edge: EdgeIndex, rel_type: &str) -> bool {

@@ -124,6 +124,7 @@ fn collect_regex_patterns(condition: &FilterCondition, cache: &mut HashMap<Strin
 }
 
 /// True-only adapter for matching sites that discard an unknown predicate.
+#[inline]
 pub(crate) fn values_equal(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Null, _) | (_, Value::Null) => false,
@@ -261,6 +262,68 @@ fn scalar_values_equal(a: &Value, b: &Value) -> bool {
             date.and_hms_opt(0, 0, 0) == Some(*utc)
         }
         _ => false,
+    }
+}
+
+/// Normalise `Value::UniqueId(u)` to `Value::Int64(i64::from(u))` recursively
+/// inside `List` and `Map`, leaving every other variant untouched.
+///
+/// `Value::UniqueId` is an internal compact storage form for engine-assigned
+/// integer node ids — not a distinct Cypher type — so `DISTINCT`, `GROUP BY`,
+/// `UNION`/`INTERSECT`/`EXCEPT`, `UNIQUE`/`NODE KEY`, and
+/// `db.property_uniqueness` must treat `UniqueId(n)` and `Int64(n)` as one
+/// value while keeping `Int64` vs `Float64` (`1` vs `1.0`) distinct.
+#[inline]
+pub(crate) fn canonical_distinct_key(value: Value) -> Value {
+    match value {
+        Value::UniqueId(u) => Value::Int64(i64::from(u)),
+        Value::List(items) if items.iter().any(contains_unique_id) => {
+            Value::List(items.into_iter().map(canonical_distinct_key).collect())
+        }
+        Value::Map(map) if map.iter().any(|(_, v)| contains_unique_id(v)) => Value::Map(
+            map.into_iter()
+                .map(|(k, v)| (k, canonical_distinct_key(v)))
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
+#[inline]
+pub(crate) fn canonical_distinct_key_ref(value: &Value) -> std::borrow::Cow<'_, Value> {
+    if contains_unique_id(value) {
+        std::borrow::Cow::Owned(canonical_distinct_key(value.clone()))
+    } else {
+        std::borrow::Cow::Borrowed(value)
+    }
+}
+
+#[inline]
+pub(crate) fn canonical_distinct_keys(values: &[Value]) -> Vec<Value> {
+    values
+        .iter()
+        .map(|v| canonical_distinct_key_ref(v).into_owned())
+        .collect()
+}
+
+#[inline]
+fn contains_unique_id(value: &Value) -> bool {
+    match value {
+        Value::UniqueId(_) => true,
+        Value::List(items) => items.iter().any(contains_unique_id),
+        Value::Map(map) => map.iter().any(|(_, v)| contains_unique_id(v)),
+        _ => false,
+    }
+}
+
+/// Alternate integer `Value` spelling for probing raw `Value`-keyed indexes
+/// (`UniqueId(u)` ↔ `Int64(u)` when `0 <= i <= u32::MAX`).
+#[inline]
+pub(crate) fn alt_int_value_spelling(value: &Value) -> Option<Value> {
+    match value {
+        Value::UniqueId(u) => Some(Value::Int64(i64::from(*u))),
+        Value::Int64(i) => u32::try_from(*i).ok().map(Value::UniqueId),
+        _ => None,
     }
 }
 

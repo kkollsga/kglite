@@ -379,11 +379,13 @@ impl DirGraph {
                     // Incomplete tuple — exempt, per the NULL semantics.
                     continue;
                 };
-                let composite = CompositeValue(values);
+                let composite = CompositeValue(
+                    crate::graph::core::filtering::canonical_distinct_keys(&values),
+                );
                 if seen.contains(&composite) {
                     duplicates += 1;
                     if sample.is_empty() {
-                        sample = composite.0.clone();
+                        sample = values;
                     }
                     continue;
                 }

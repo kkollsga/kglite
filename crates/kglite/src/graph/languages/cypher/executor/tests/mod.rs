@@ -110,6 +110,7 @@ mod text_hits;
 mod text_rank;
 mod text_rank_bench;
 mod text_synth_bench;
+mod unique_id_equivalence;
 mod valid_time_guard;
 mod value_kind_matrix;
 mod value_nesting;

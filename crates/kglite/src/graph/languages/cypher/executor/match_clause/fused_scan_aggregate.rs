@@ -26,10 +26,11 @@ impl ScanPartial {
     /// candidate order for the emission order to match the sequential scan.
     fn merge_from(&mut self, other: ScanPartial) {
         for ((key, first_idx), acc) in other.groups.into_iter().zip(other.accumulators) {
-            match self.index.get(&key) {
+            let hash_key = crate::graph::core::filtering::canonical_distinct_keys(&key);
+            match self.index.get(&hash_key) {
                 Some(&gi) => self.accumulators[gi].merge(acc),
                 None => {
-                    self.index.insert(key.clone(), self.groups.len());
+                    self.index.insert(hash_key, self.groups.len());
                     self.groups.push((key, first_idx));
                     self.accumulators.push(acc);
                 }
@@ -150,18 +151,22 @@ impl<'g> CypherExecutor<'g> {
             // key-vector hash probe once it exists.
             let group_idx = match (ungrouped, partial.groups.is_empty()) {
                 (true, false) => 0,
-                _ => match partial.index.get(&key_values) {
-                    Some(&group_idx) => group_idx,
-                    None => {
-                        let group_idx = partial.groups.len();
-                        partial.index.insert(key_values.clone(), group_idx);
-                        partial.groups.push((key_values.clone(), node_idx));
-                        partial
-                            .accumulators
-                            .push(InlineAccumulators::new(ctx.agg_needs));
-                        group_idx
+                _ => {
+                    let hash_key =
+                        crate::graph::core::filtering::canonical_distinct_keys(&key_values);
+                    match partial.index.get(&hash_key) {
+                        Some(&group_idx) => group_idx,
+                        None => {
+                            let group_idx = partial.groups.len();
+                            partial.index.insert(hash_key, group_idx);
+                            partial.groups.push((key_values.clone(), node_idx));
+                            partial
+                                .accumulators
+                                .push(InlineAccumulators::new(ctx.agg_needs));
+                            group_idx
+                        }
                     }
-                },
+                }
             };
             let acc = &mut partial.accumulators[group_idx];
 
@@ -442,7 +447,9 @@ impl InlineAccumulators {
             if !matches!(val, Value::Null) {
                 self.distinct_sets[ai]
                     .get_or_insert_with(FxHashSet::default)
-                    .insert(val.clone());
+                    .insert(crate::graph::core::filtering::canonical_distinct_key(
+                        val.clone(),
+                    ));
             }
             return;
         }

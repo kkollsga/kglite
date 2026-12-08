@@ -268,7 +268,8 @@ impl ToJs {
             Value::Int64(i) => self.int(*i),
             Value::Float64(f) => self.number(*f),
             Value::String(s) => self.string(s),
-            Value::UniqueId(n) | Value::NodeRef(n) => self.number(f64::from(*n)),
+            Value::UniqueId(n) => self.int(i64::from(*n)),
+            Value::NodeRef(n) => self.number(f64::from(*n)),
             Value::DateTime(d) => self.class(LocalDate::from_naive(*d)),
             Value::Timestamp(t) => self.class(LocalDateTime::from_naive(*t)),
             Value::ZonedDateTime {

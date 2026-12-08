@@ -197,22 +197,17 @@ impl CypherExecutor<'_> {
             indices.sort_by(|&a, &b| sort_cmp(a, b));
             vec![indices]
         } else {
-            // Group by partition key using reusable buffer
+            // Group by canonical partition key so UniqueId and equal Int64
+            // land in the same partition without merging distinct types.
             let mut parts: Vec<Vec<usize>> = Vec::new();
-            let mut part_map: HashMap<String, usize> = HashMap::new();
-            let mut key_buf = String::with_capacity(64);
+            let mut part_map: HashMap<Vec<Value>, usize> = HashMap::new();
+            let mut key_buf: Vec<Value> = Vec::with_capacity(partition_by.len());
 
             for (i, row) in rows.iter().enumerate() {
                 key_buf.clear();
-                for (j, expr) in partition_by.iter().enumerate() {
-                    if j > 0 {
-                        key_buf.push('\x1F');
-                    }
+                for expr in partition_by {
                     let val = self.evaluate_expression(expr, row).unwrap_or(Value::Null);
-                    crate::graph::core::value_operations::format_value_compact_into(
-                        &mut key_buf,
-                        &val,
-                    );
+                    key_buf.push(crate::graph::core::filtering::canonical_distinct_key(val));
                 }
                 if let Some(&pidx) = part_map.get(&key_buf) {
                     parts[pidx].push(i);
@@ -275,10 +270,12 @@ impl CypherExecutor<'_> {
                             if i > 0 {
                                 let prev = partition[i - 1];
                                 let curr = partition[i];
-                                let same = order_by
-                                    .iter()
-                                    .enumerate()
-                                    .all(|(ki, _)| sort_keys[prev][ki] == sort_keys[curr][ki]);
+                                let same = order_by.iter().enumerate().all(|(ki, _)| {
+                                    crate::graph::core::filtering::total_order(
+                                        &sort_keys[prev][ki],
+                                        &sort_keys[curr][ki],
+                                    ) == std::cmp::Ordering::Equal
+                                });
                                 if !same {
                                     current_rank = (i + 1) as i64;
                                 }
@@ -294,10 +291,12 @@ impl CypherExecutor<'_> {
                             if i > 0 {
                                 let prev = partition[i - 1];
                                 let curr = partition[i];
-                                let same = order_by
-                                    .iter()
-                                    .enumerate()
-                                    .all(|(ki, _)| sort_keys[prev][ki] == sort_keys[curr][ki]);
+                                let same = order_by.iter().enumerate().all(|(ki, _)| {
+                                    crate::graph::core::filtering::total_order(
+                                        &sort_keys[prev][ki],
+                                        &sort_keys[curr][ki],
+                                    ) == std::cmp::Ordering::Equal
+                                });
                                 if !same {
                                     current_rank += 1;
                                 }

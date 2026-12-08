@@ -1576,7 +1576,10 @@ impl<'a> CypherExecutor<'a> {
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
             for col in cols {
                 match row.projected.get(col) {
-                    Some(val) => val.hash(&mut hasher),
+                    Some(val) => {
+                        crate::graph::core::filtering::canonical_distinct_key_ref(val)
+                            .hash(&mut hasher);
+                    }
                     None => Value::Null.hash(&mut hasher),
                 }
             }
@@ -1631,7 +1634,10 @@ impl<'a> CypherExecutor<'a> {
                             .and_then(|pos| row_values.get(pos))
                             .or_else(|| row_values.get(i));
                         match val {
-                            Some(v) => v.hash(&mut hasher),
+                            Some(v) => {
+                                crate::graph::core::filtering::canonical_distinct_key_ref(v)
+                                    .hash(&mut hasher);
+                            }
                             None => Value::Null.hash(&mut hasher),
                         }
                     }
@@ -1669,7 +1675,10 @@ impl<'a> CypherExecutor<'a> {
                             .and_then(|pos| row_values.get(pos))
                             .or_else(|| row_values.get(i));
                         match val {
-                            Some(v) => v.hash(&mut hasher),
+                            Some(v) => {
+                                crate::graph::core::filtering::canonical_distinct_key_ref(v)
+                                    .hash(&mut hasher);
+                            }
                             None => Value::Null.hash(&mut hasher),
                         }
                     }
@@ -1980,8 +1989,8 @@ pub(super) fn constraints_to_rows(
 ///
 /// - `value_count`: non-null occurrences across all nodes of `node_type`.
 /// - `null_count`: nodes where the property is absent or Null.
-/// - `distinct_count`: distinct non-null values (uses canonical Debug
-///   repr as the dedup key — same convention as `mode()`).
+/// - `distinct_count`: distinct non-null values (normalises `UniqueId` to
+///   `Int64` via `canonical_distinct_key_ref`, matching `DISTINCT` and `mode()`).
 ///
 /// Returns (0, 0, 0) if the node type is unknown.
 pub(super) fn compute_property_stats(
@@ -1989,14 +1998,13 @@ pub(super) fn compute_property_stats(
     node_type: &str,
     prop_name: &str,
 ) -> Result<(i64, i64, i64), String> {
-    use std::collections::HashSet;
     let graph = executor.graph;
     let Some(indices) = graph.type_indices.get(node_type) else {
         return Ok((0, 0, 0));
     };
     let mut value_count: i64 = 0;
     let mut null_count: i64 = 0;
-    let mut seen = HashSet::new();
+    let mut seen: rustc_hash::FxHashSet<Value> = rustc_hash::FxHashSet::default();
     for (node_count, node_idx) in indices.iter().enumerate() {
         executor.check_interrupt_periodic(node_count)?;
         let Some(node) = graph.graph.node_view(node_idx) else {
@@ -2005,7 +2013,9 @@ pub(super) fn compute_property_stats(
         match node.get_field_ref(prop_name) {
             Some(v) if !matches!(*v, crate::datatypes::values::Value::Null) => {
                 value_count += 1;
-                seen.insert(format!("{v:?}"));
+                seen.insert(
+                    crate::graph::core::filtering::canonical_distinct_key_ref(&v).into_owned(),
+                );
             }
             _ => {
                 null_count += 1;

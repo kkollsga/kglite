@@ -257,10 +257,11 @@ impl CypherExecutor<'_> {
             }
             row.node_bindings.insert(var.to_string(), node);
             let key = self.evaluate_expression(&group.key, &row)?;
-            match slots.get(&key) {
+            let lookup_key = crate::graph::core::filtering::canonical_distinct_key(key.clone());
+            match slots.get(&lookup_key) {
                 Some(&slot) => groups[slot].1.push(node),
                 None => {
-                    slots.insert(key.clone(), groups.len());
+                    slots.insert(lookup_key, groups.len());
                     groups.push((key, vec![node]));
                 }
             }
@@ -345,10 +346,11 @@ impl CypherExecutor<'_> {
             let paths = before[&node].checked_mul(after[&node]).ok_or(RANGE_ERROR)?;
             row.node_bindings.insert(var.to_string(), node);
             let key = self.evaluate_expression(&group.key, &row)?;
-            if let Some(&slot) = slots.get(&key) {
+            let lookup_key = crate::graph::core::filtering::canonical_distinct_key(key.clone());
+            if let Some(&slot) = slots.get(&lookup_key) {
                 groups[slot].1 = groups[slot].1.checked_add(paths).ok_or(RANGE_ERROR)?;
             } else {
-                slots.insert(key.clone(), groups.len());
+                slots.insert(lookup_key, groups.len());
                 groups.push((key, paths, node));
             }
         }

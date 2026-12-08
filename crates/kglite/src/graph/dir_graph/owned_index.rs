@@ -151,57 +151,88 @@ impl DirGraph {
         key: &UniqueConstraintKey,
         value: &CompositeValue,
     ) -> Option<NodeIndex> {
-        // The single-property case is the hot one (every CREATE and SET on a
-        // constrained type probes it), so it skips the normalized slot.
-        let single = match key.1.as_slice() {
-            [property] => Some(property),
-            _ => None,
-        };
-        let members = if let Some(property) = single {
-            let probe = value.0.first()?;
-            self.property_indices
-                .get(&(key.0.clone(), property.clone()))?
-                .get(probe)?
-        } else {
-            let slot = owned_slot(key);
-            let in_declared_order = |property: &String| {
-                key.1
-                    .iter()
-                    .position(|p| p == property)
-                    .map(|at| &value.0[at])
-            };
-            match slot.1.as_slice() {
-                [property] => {
-                    let probe = in_declared_order(property)?;
-                    self.property_indices
-                        .get(&(slot.0.clone(), property.clone()))?
-                        .get(probe)?
-                }
-                properties => {
-                    let tuple: Vec<Value> = properties
-                        .iter()
-                        .map(|property| in_declared_order(property).cloned())
-                        .collect::<Option<_>>()?;
-                    self.composite_indices
-                        .get(&slot)?
-                        .get(&CompositeValue(tuple))?
-                }
-            }
-        };
         let needs_stored_check = key.1.iter().any(|property| {
             matches!(
                 soft_alias_fallback(self.resolve_alias(&key.0, property)),
                 Some(SoftAliasFallback::Title)
             )
         });
-        if !needs_stored_check {
-            return members.first().copied();
+        let pick_member = |members: &[NodeIndex]| -> Option<NodeIndex> {
+            if !needs_stored_check {
+                return members.first().copied();
+            }
+            let slot = owned_slot(key);
+            members
+                .iter()
+                .copied()
+                .find(|member| self.stores_every_property(&slot, *member))
+        };
+        let lookup_single = |node_type: &str, property: &str, probe: &Value| -> Option<NodeIndex> {
+            let idx_map = self
+                .property_indices
+                .get(&(node_type.to_string(), property.to_string()))?;
+            if let Some(found) = idx_map.get(probe).and_then(|m| pick_member(m)) {
+                return Some(found);
+            }
+            let alt = crate::graph::core::filtering::alt_int_value_spelling(probe)?;
+            idx_map.get(&alt).and_then(|m| pick_member(m))
+        };
+
+        // The single-property case is the hot one (every CREATE and SET on a
+        // constrained type probes it), so it skips the normalized slot.
+        if let [property] = key.1.as_slice() {
+            return lookup_single(&key.0, property, value.0.first()?);
         }
+
         let slot = owned_slot(key);
-        members
-            .iter()
-            .copied()
-            .find(|member| self.stores_every_property(&slot, *member))
+        let in_declared_order = |property: &String| {
+            key.1
+                .iter()
+                .position(|p| p == property)
+                .map(|at| &value.0[at])
+        };
+        match slot.1.as_slice() {
+            [property] => lookup_single(&slot.0, property, in_declared_order(property)?),
+            properties => {
+                let tuple: Vec<Value> = properties
+                    .iter()
+                    .map(|property| in_declared_order(property).cloned())
+                    .collect::<Option<_>>()?;
+                let comp_map = self.composite_indices.get(&slot)?;
+                if let Some(found) = comp_map
+                    .get(&CompositeValue(tuple.clone()))
+                    .and_then(|m| pick_member(m))
+                {
+                    return Some(found);
+                }
+                let alt_slots: Vec<(usize, Value)> = tuple
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, v)| {
+                        crate::graph::core::filtering::alt_int_value_spelling(v).map(|alt| (i, alt))
+                    })
+                    .collect();
+                if alt_slots.is_empty() || alt_slots.len() > 8 {
+                    return None;
+                }
+                let combos = 1usize << alt_slots.len();
+                for mask in 1..combos {
+                    let mut candidate = tuple.clone();
+                    for (bit, (pos, alt)) in alt_slots.iter().enumerate() {
+                        if (mask & (1 << bit)) != 0 {
+                            candidate[*pos] = alt.clone();
+                        }
+                    }
+                    if let Some(found) = comp_map
+                        .get(&CompositeValue(candidate))
+                        .and_then(|m| pick_member(m))
+                    {
+                        return Some(found);
+                    }
+                }
+                None
+            }
+        }
     }
 
     /// Whether `node` stores a non-null value for every property of `slot`

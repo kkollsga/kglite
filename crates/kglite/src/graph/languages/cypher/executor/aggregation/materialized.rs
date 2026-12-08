@@ -136,11 +136,12 @@ impl<'a> CypherExecutor<'a> {
                 })
                 .collect();
 
-            if let Some(&idx) = group_index_map.get(&resolved_key) {
+            let lookup_key = crate::graph::core::filtering::canonical_distinct_keys(&resolved_key);
+            if let Some(&idx) = group_index_map.get(&lookup_key) {
                 groups[idx].1.extend(row_indices);
             } else {
                 let idx = groups.len();
-                group_index_map.insert(resolved_key.clone(), idx);
+                group_index_map.insert(lookup_key, idx);
                 groups.push((resolved_key, row_indices));
             }
         }
@@ -212,7 +213,11 @@ impl<'a> CypherExecutor<'a> {
             result_rows.retain(|row| {
                 let key: Vec<Value> = columns
                     .iter()
-                    .map(|col| row.projected.get(col).cloned().unwrap_or(Value::Null))
+                    .map(|col| {
+                        crate::graph::core::filtering::canonical_distinct_key(
+                            row.projected.get(col).cloned().unwrap_or(Value::Null),
+                        )
+                    })
                     .collect();
                 seen.insert(key)
             });
@@ -1039,9 +1044,14 @@ impl<'a> CypherExecutor<'a> {
             self.check_interrupt_periodic(row_idx)?;
             let val = self.evaluate_expression(expr, row)?;
             if let Some(number) = value_to_f64(&val) {
-                // DISTINCT uses structural Value identity, not the coerced
-                // number: integer1 and float1.0 remain distinct inputs.
-                if distinct && !seen.insert(val.clone()) {
+                // DISTINCT uses structural Value identity (normalising
+                // UniqueId to Int64, not Float64): integer 1 and float 1.0
+                // remain distinct inputs.
+                if distinct
+                    && !seen.insert(crate::graph::core::filtering::canonical_distinct_key(
+                        val.clone(),
+                    ))
+                {
                     continue;
                 }
                 visit(&val, number);
@@ -1260,7 +1270,7 @@ impl<'a> CypherExecutor<'a> {
                         continue;
                     }
                 }
-                if seen_values.insert(val) {
+                if seen_values.insert(crate::graph::core::filtering::canonical_distinct_key(val)) {
                     count += 1;
                 }
             }
@@ -1315,7 +1325,11 @@ impl<'a> CypherExecutor<'a> {
                 // `"1"`, so one of the two was dropped from the
                 // list — in a row whose own `count(DISTINCT …)`,
                 // which has always keyed on the `Value`, said 2.
-                if distinct && !seen.insert(val.clone()) {
+                if distinct
+                    && !seen.insert(crate::graph::core::filtering::canonical_distinct_key(
+                        val.clone(),
+                    ))
+                {
                     continue;
                 }
                 self.budget.consume_collection(1, "collect()")?;
@@ -1337,9 +1351,7 @@ impl<'a> CypherExecutor<'a> {
         // Key = canonical string repr of the value (Debug distinguishes
         // Int(1) from String("1")); the first `Value` seen for a key is the
         // one returned for it.
-        let mut counts: FxHashMap<String, (Value, u64)> = FxHashMap::default();
-        // DISTINCT keys on the `Value`, as it does for every other
-        // aggregate; the Debug repr is only the counting key.
+        let mut counts: FxHashMap<Value, (Value, u64)> = FxHashMap::default();
         let mut seen_distinct: FxHashSet<Value> = FxHashSet::default();
         for (row_idx, row) in rows.iter().enumerate() {
             self.check_interrupt_periodic(row_idx)?;
@@ -1347,22 +1359,22 @@ impl<'a> CypherExecutor<'a> {
             if matches!(val, Value::Null) {
                 continue;
             }
-            if distinct && !seen_distinct.insert(val.clone()) {
+            let canon = crate::graph::core::filtering::canonical_distinct_key(val.clone());
+            if distinct && !seen_distinct.insert(canon.clone()) {
                 continue;
             }
-            let key = format!("{:?}", val);
-            let entry = counts.entry(key).or_insert_with(|| (val.clone(), 0));
+            let entry = counts.entry(canon).or_insert_with(|| (val, 0));
             entry.1 += 1;
         }
         // Highest count wins. HashMap iteration order is non-deterministic,
-        // so a tie breaks on the Debug repr (ascending) for a stable answer.
+        // so a tie breaks on the canonical Debug repr (ascending) for a stable answer.
         let winner = counts
-            .into_values()
-            .max_by(|a, b| {
-                a.1.cmp(&b.1)
-                    .then_with(|| format!("{:?}", b.0).cmp(&format!("{:?}", a.0)))
+            .into_iter()
+            .max_by(|(ka, (_, ca)), (kb, (_, cb))| {
+                ca.cmp(cb)
+                    .then_with(|| format!("{:?}", kb).cmp(&format!("{:?}", ka)))
             })
-            .map(|(v, _)| v)
+            .map(|(_, (v, _))| v)
             .unwrap_or(Value::Null);
         Ok(winner)
     }

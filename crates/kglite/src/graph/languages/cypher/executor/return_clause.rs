@@ -164,7 +164,11 @@ impl<'a> CypherExecutor<'a> {
             result_set.rows.retain(|row| {
                 let key: Vec<Value> = columns
                     .iter()
-                    .map(|col| row.projected.get(col).cloned().unwrap_or(Value::Null))
+                    .map(|col| {
+                        crate::graph::core::filtering::canonical_distinct_key(
+                            row.projected.get(col).cloned().unwrap_or(Value::Null),
+                        )
+                    })
                     .collect();
                 seen.insert(key)
             });
