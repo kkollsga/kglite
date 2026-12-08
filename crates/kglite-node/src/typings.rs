@@ -149,6 +149,42 @@ pub struct OntologyDeclared {
     pub warnings: Vec<String>,
 }
 
+/// What `Transaction.commit()` returns.
+#[napi(object)]
+pub struct CommitResult {
+    /// `warn`-level end-of-transaction ontology findings; empty when there are none.
+    pub warnings: Vec<String>,
+}
+
+/// Storage-health report returned by `Graph.graphInfo()`.
+#[napi(object)]
+pub struct GraphInfo {
+    pub node_count: f64,
+    pub node_capacity: f64,
+    pub node_tombstones: f64,
+    pub edge_count: f64,
+    pub edge_capacity: f64,
+    pub edge_tombstones: f64,
+    pub fragmentation_ratio: f64,
+    pub type_count: f64,
+    pub property_index_count: f64,
+    pub composite_index_count: f64,
+    pub columnar_total_rows: f64,
+    pub columnar_live_rows: f64,
+    pub columnar_heap_bytes: f64,
+    pub columnar_is_mapped: bool,
+    pub edges_mapped: bool,
+}
+
+/// What `Graph.vacuum()` reclaimed.
+#[napi(object)]
+pub struct VacuumReport {
+    pub nodes_remapped: f64,
+    pub tombstones_removed: f64,
+    pub edge_tombstones_removed: f64,
+    pub columnar_rebuilt: bool,
+}
+
 /// What `checkpoint` did.
 #[napi(object)]
 pub struct Checkpoint {

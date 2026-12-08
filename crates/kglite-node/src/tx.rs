@@ -26,7 +26,7 @@ use napi::bindgen_prelude::{FnArgs, Object, This, ToNapiValue};
 use napi::{sys, Env, JsValue, Unknown};
 use napi_derive::napi;
 
-use crate::abort::cancelled_error;
+use crate::abort::{cancelled_error, pre_aborted_promise};
 use crate::contain;
 use crate::errors::{to_sync_error, JsErr, JsRes, CODE_TX_CLOSED};
 use crate::graph::{
@@ -42,6 +42,7 @@ static LIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::ne
 enum Finish {
     Committed,
     RolledBack,
+    Failed,
     GraphClosed,
 }
 
@@ -79,6 +80,10 @@ fn finished_error(f: &Finish) -> JsErr {
         ),
         Finish::Committed => JsErr::new(CODE_TX_CLOSED, "this transaction is already committed"),
         Finish::RolledBack => JsErr::new(CODE_TX_CLOSED, "this transaction is already rolled back"),
+        Finish::Failed => JsErr::new(
+            CODE_TX_CLOSED,
+            "this transaction failed to commit and was rolled back",
+        ),
     }
 }
 
@@ -171,18 +176,26 @@ fn run_in_tx(
     execute_read(view, &args.cypher, &opts).map_err(|e| JsErr::from_kg(&e))
 }
 
-fn commit_tx(shared: &TxShared) -> JsRes<()> {
+fn commit_tx(shared: &TxShared) -> JsRes<Vec<String>> {
     // Serialised with auto-commit writes, checkpoints and `close`, so a commit
     // cannot publish into a graph that is already being closed.
     let _serial = shared.graph.exclusive();
     let mut state = shared.state();
-    match std::mem::replace(&mut *state, State::Finished(Finish::Committed)) {
+    match std::mem::replace(&mut *state, State::Finished(Finish::Failed)) {
         State::Open(tx) => {
-            let session = shared.graph.session()?;
-            match session.commit(*tx, true) {
+            let session = match shared.graph.session() {
+                Ok(s) => s,
+                Err(e) => {
+                    *state = State::Finished(Finish::GraphClosed);
+                    return Err(e);
+                }
+            };
+            let (outcome, warnings) = session.commit_reporting(*tx, true);
+            match outcome {
                 CommitOutcome::NoWritesNoOp | CommitOutcome::Committed { .. } => {
+                    *state = State::Finished(Finish::Committed);
                     shared.graph.kick_checkpoint();
-                    Ok(())
+                    Ok(warnings)
                 }
                 CommitOutcome::ConflictDetected {
                     current_version,
@@ -237,8 +250,8 @@ impl Transaction {
                 Ok(a) => a,
                 Err(e) => return err_promise(env, e),
             };
-            if signal.as_ref().is_some_and(|s| s.aborted) {
-                return err_promise(env, cancelled_error());
+            if let Some(sig) = signal.as_ref().filter(|s| s.aborted) {
+                return pre_aborted_promise(env, sig).map_err(to_sync_error);
             }
             let handle = args.cancel.clone();
             let shared = Arc::clone(&self.shared);
@@ -265,7 +278,7 @@ impl Transaction {
     }
 
     /// Publish the transaction's writes. Rejects `TransactionConflict` (retriable) when another writer committed first.
-    #[napi(ts_return_type = "Promise<void>")]
+    #[napi(ts_return_type = "Promise<CommitResult>")]
     pub fn commit<'e>(&self, env: &'e Env) -> napi::Result<Object<'e>, &'static str> {
         contain(|| {
             let shared = Arc::clone(&self.shared);
@@ -274,7 +287,9 @@ impl Transaction {
                 shared.graph.queue_policy,
                 env,
                 move || match commit_tx(&shared) {
-                    Ok(()) => done(),
+                    Ok(warnings) => Box::new(move |env: Env| {
+                        crate::admin::warnings_object(env.raw(), &warnings)
+                    }),
                     Err(e) => failed(e),
                 },
             )
@@ -287,18 +302,15 @@ impl Transaction {
     pub fn rollback<'e>(&self, env: &'e Env) -> napi::Result<Object<'e>, &'static str> {
         contain(|| {
             let shared = Arc::clone(&self.shared);
-            pool::spawn_for(
-                !shared.read_only,
-                shared.graph.queue_policy,
-                env,
-                move || {
-                    let mut state = shared.state();
-                    if matches!(*state, State::Open(_) | State::Aborted) {
-                        *state = State::Finished(Finish::RolledBack);
-                    }
-                    done()
-                },
-            )
+            // Rollback is cleanup: never reject with QueueFull, or `transaction(fn)`
+            // would mask the callback's own error under load.
+            pool::spawn_for(!shared.read_only, pool::FullPolicy::Wait, env, move || {
+                let mut state = shared.state();
+                if matches!(*state, State::Open(_) | State::Aborted) {
+                    *state = State::Finished(Finish::RolledBack);
+                }
+                done()
+            })
             .map_err(|e| to_sync_error(JsErr::from(e)))
         })
     }
@@ -326,7 +338,7 @@ const DRIVER: &str = r#"(function (graph, callback, retries, readOnly) {
       try {
         value = await callback(tx);
       } catch (error) {
-        await tx.rollback();
+        try { await tx.rollback(); } catch {}
         throw error;
       }
       if (tx.finished) return value;
@@ -463,6 +475,7 @@ const DISPOSE: &str = r#"(function (exports) {
 
 #[napi(module_exports)]
 pub fn install_async_dispose(exports: Object, env: Env) -> napi::Result<()> {
+    crate::allocator::register_release_hooks();
     let install: napi::bindgen_prelude::Function<Object, ()> = env.run_script(DISPOSE)?;
     install.call(exports)
 }

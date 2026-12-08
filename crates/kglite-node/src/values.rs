@@ -335,7 +335,6 @@ pub struct CachedKey {
 /// Converts JS parameter values to engine values.
 pub struct FromJs {
     env: sys::napi_env,
-    object_proto: Option<sys::napi_value>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -354,10 +353,7 @@ enum Kind {
 
 impl FromJs {
     pub fn new(env: sys::napi_env) -> Self {
-        Self {
-            env,
-            object_proto: None,
-        }
+        Self { env }
     }
 
     pub fn kind(&self, v: sys::napi_value) -> JsRes<KindOf> {
@@ -396,40 +392,16 @@ impl FromJs {
         if self.kind(proto)?.0 == Kind::Null {
             return Ok(true);
         }
-        let object_proto = self.object_proto()?;
-        let mut same = false;
+        // Accept plain objects from any realm (e.g. Jest / `node:vm`): every
+        // realm's `Object.prototype` has `null` as its prototype, whereas
+        // class instances and built-ins (`Date`, `Map`, `RegExp`, typed arrays)
+        // chain through `Object.prototype` and have a non-null `proto_proto`.
+        let mut proto_proto = ptr::null_mut();
         ck(
-            unsafe { sys::napi_strict_equals(self.env, proto, object_proto, &mut same) },
-            "strict equals",
+            unsafe { sys::napi_get_prototype(self.env, proto, &mut proto_proto) },
+            "get prototype of prototype",
         )?;
-        Ok(same)
-    }
-
-    fn object_proto(&mut self) -> JsRes<sys::napi_value> {
-        if let Some(p) = self.object_proto {
-            return Ok(p);
-        }
-        let mut global = ptr::null_mut();
-        ck(
-            unsafe { sys::napi_get_global(self.env, &mut global) },
-            "get global",
-        )?;
-        let mut ctor = ptr::null_mut();
-        ck(
-            unsafe {
-                sys::napi_get_named_property(self.env, global, c"Object".as_ptr(), &mut ctor)
-            },
-            "get Object",
-        )?;
-        let mut proto = ptr::null_mut();
-        ck(
-            unsafe {
-                sys::napi_get_named_property(self.env, ctor, c"prototype".as_ptr(), &mut proto)
-            },
-            "get Object.prototype",
-        )?;
-        self.object_proto = Some(proto);
-        Ok(proto)
+        Ok(self.kind(proto_proto)?.0 == Kind::Null)
     }
 
     fn flag(

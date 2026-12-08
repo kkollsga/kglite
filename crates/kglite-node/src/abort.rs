@@ -23,6 +23,32 @@ pub fn cancelled_error() -> JsErr {
     JsErr::new(CODE_CANCELLED, "the query was cancelled")
 }
 
+/// An already-rejected promise carrying `Cancelled` and `cause: signal.reason`.
+pub fn pre_aborted_promise<'e>(
+    env: &'e Env,
+    signal: &Signal,
+) -> JsRes<napi::bindgen_prelude::Object<'e>> {
+    let raw = env.raw();
+    let err = crate::errors::make_error(raw, &cancelled_error())?;
+    let mut reason = ptr::null_mut();
+    let mut deferred = ptr::null_mut();
+    let mut promise = ptr::null_mut();
+    unsafe {
+        if sys::napi_get_named_property(raw, signal.value, c"reason".as_ptr(), &mut reason)
+            == sys::Status::napi_ok
+        {
+            let _ = sys::napi_set_named_property(raw, err, c"cause".as_ptr(), reason);
+        }
+        if sys::napi_create_promise(raw, &mut deferred, &mut promise) != sys::Status::napi_ok {
+            return Err(JsErr::internal("create promise failed"));
+        }
+        if sys::napi_reject_deferred(raw, deferred, err) != sys::Status::napi_ok {
+            return Err(JsErr::internal("reject promise failed"));
+        }
+    }
+    Ok(napi::bindgen_prelude::Object::from_raw(raw, promise))
+}
+
 /// The cancel state shared by a call's JS listener and its pool job.
 pub struct AbortHandle {
     token: CancelToken,

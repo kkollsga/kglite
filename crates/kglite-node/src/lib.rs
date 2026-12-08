@@ -16,6 +16,7 @@ use napi_derive::napi;
 
 mod abort;
 mod admin;
+mod allocator;
 mod classes;
 mod embedder;
 mod errors;
@@ -98,6 +99,15 @@ pub fn memory_stats() -> napi::Result<MemoryStats, &'static str> {
 pub fn reset_memory_peak() -> napi::Result<(), &'static str> {
     contain(|| {
         let _ = kglite::api::memory::reset_peak();
+        Ok(())
+    })
+}
+
+/// Return allocator-retained Rust-heap pages to the operating system (`mi_collect(true)`).
+#[napi]
+pub fn trim_memory() -> napi::Result<(), &'static str> {
+    contain(|| {
+        allocator::collect();
         Ok(())
     })
 }

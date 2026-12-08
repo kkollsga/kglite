@@ -3,6 +3,7 @@ import {
   open,
   memoryStats,
   resetMemoryPeak,
+  trimMemory,
   Duration,
   Graph,
   KgFloat,
@@ -18,11 +19,14 @@ import {
   type KgValue,
   type BackupReport,
   type Checkpoint,
+  type CommitResult,
+  type GraphInfo,
   type MemoryStats,
   type OpenAdvisory,
   type OpenInfo,
   type OntologyDeclared,
   type QueryResult,
+  type VacuumReport,
 } from '../index.js';
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
@@ -45,10 +49,11 @@ export async function flow(): Promise<void> {
   // Transaction flow.
   const tx: Transaction = await graph.begin({ readOnly: false });
   const inner: QueryResult = await tx.run('CREATE (:T)');
-  await tx.commit();
+  const committed: CommitResult = await tx.commit();
+  const commitWarnings: string[] = committed.warnings;
   await tx.rollback();
   const finished: boolean = tx.finished;
-  void [inner, finished];
+  void [inner, finished, commitWarnings];
 
   const value: number = await graph.transaction(async (t) => {
     await t.run('CREATE (:T)');
@@ -116,10 +121,16 @@ export async function flow(): Promise<void> {
   const labels: string[] = node.labels;
   void labels;
 
+  // Graph health and vacuum.
+  const gInfo: GraphInfo = await graph.graphInfo();
+  const vac: VacuumReport = await graph.vacuum();
+  void [gInfo.nodeTombstones, gInfo.columnarHeapBytes, vac.tombstonesRemoved, vac.columnarRebuilt];
+
   // Memory stats.
   const mem: MemoryStats = memoryStats();
   const bytes: number = mem.currentBytes + mem.peakBytes + mem.totalAllocs;
   resetMemoryPeak();
+  trimMemory();
   void bytes;
 
   // @ts-expect-error integers option accepts only 'safe' | 'bigint'

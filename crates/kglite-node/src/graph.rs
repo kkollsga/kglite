@@ -32,10 +32,10 @@ use std::sync::{
 use std::time::Duration as StdDuration;
 
 use kglite::api::durable::DurabilityLevel;
-use kglite::api::io::{load_file, GraphWriterLease};
+use kglite::api::io::{load_file, GraphWriterLease, SaveError};
 use kglite::api::session::{
-    open_path, CheckpointOutcome, ExecuteOptions, ExecuteOutcome, OpenError, OpenSpec,
-    QueryDefaults, Session,
+    open_path, CheckpointOutcome, ExecuteOptions, ExecuteOutcome, LogOpenFailure, OpenError,
+    OpenSpec, QueryDefaults, Session,
 };
 use kglite::api::storage::{live_storage_mode, StorageMode};
 use kglite::api::temporal::ValidTimeDefault;
@@ -45,7 +45,7 @@ use napi::bindgen_prelude::{Object, ToNapiValue};
 use napi::{sys, Env, JsValue, Unknown};
 use napi_derive::napi;
 
-use crate::abort::{cancelled_error, wire_query, AbortHandle, Signal};
+use crate::abort::{cancelled_error, pre_aborted_promise, wire_query, AbortHandle, Signal};
 use crate::contain;
 use crate::embedder::JsEmbedder;
 use crate::errors::{to_sync_error, JsErr, JsRes, CODE_CLOSED, CODE_NOT_DURABLE, CODE_READ_ONLY};
@@ -87,13 +87,40 @@ pub(crate) struct Inner {
     group_gate: RwLock<()>,
     /// Open transactions, so `close` can roll them back.
     pub(crate) txs: Mutex<Vec<Weak<TxShared>>>,
+    /// Open row streams, so `close` can stop them and drop their cursors.
+    pub(crate) streams: Mutex<Vec<Weak<crate::stream::StreamShared>>>,
     /// The JavaScript embedder from `setEmbedder`, handed to every query.
     pub(crate) embedder: Mutex<Option<Arc<JsEmbedder>>>,
-    /// Background online checkpoints in flight, so `close` can wait them out.
+    /// Background operations (`backup`, online checkpoints) in flight, so `close` waits them out.
     pub(crate) background: Mutex<usize>,
     pub(crate) background_idle: Condvar,
+    /// Single-flight gate for background online checkpoints (prevents thread bursts).
+    checkpoint_in_flight: AtomicBool,
     /// What a call does when its job queue is full (`onQueueFull`).
     pub(crate) queue_policy: FullPolicy,
+}
+
+/// RAII guard for an in-flight background task tracked by [`Inner::background`].
+pub(crate) struct BackgroundGuard {
+    inner: Arc<Inner>,
+}
+
+impl Drop for BackgroundGuard {
+    fn drop(&mut self) {
+        self.inner.finish_background();
+    }
+}
+
+struct CheckpointFlightGuard {
+    inner: Arc<Inner>,
+}
+
+impl Drop for CheckpointFlightGuard {
+    fn drop(&mut self) {
+        self.inner
+            .checkpoint_in_flight
+            .store(false, Ordering::Release);
+    }
 }
 
 /// [`Inner::exclusive`]'s guard: the write lock and the group gate, exclusive.
@@ -153,6 +180,25 @@ impl Inner {
     /// behind other waiting workers would never return. A failure is not the
     /// commit's failure; the session backs its policy off by one bound of log
     /// growth and `checkpoint()` / `close()` still report their own errors.
+    /// Register an in-flight background operation (`backup`, online checkpoint)
+    /// unless the graph is already closing. Dropping the returned guard notifies
+    /// `close()` even on panic.
+    pub(crate) fn try_start_background(self: &Arc<Self>) -> Option<BackgroundGuard> {
+        let mut running = self
+            .background
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        // Registered under the lock with the closed check, so `close` either
+        // waits for this operation or this call sees the close.
+        if self.closed.load(Ordering::Acquire) {
+            return None;
+        }
+        *running += 1;
+        Some(BackgroundGuard {
+            inner: Arc::clone(self),
+        })
+    }
+
     pub(crate) fn kick_checkpoint(self: &Arc<Self>) {
         if self.read_only {
             return;
@@ -168,39 +214,39 @@ impl Inner {
         if !session.needs_checkpoint() {
             return;
         }
+        if self
+            .checkpoint_in_flight
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
         {
-            let mut running = self
-                .background
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            // Registered under the lock with the closed check, so `close` either
-            // waits for this checkpoint or this call sees the close.
-            if self.closed.load(Ordering::Acquire) {
-                return;
-            }
-            *running += 1;
+            return;
         }
+        let flight_guard = CheckpointFlightGuard {
+            inner: Arc::clone(self),
+        };
+        let Some(bg_guard) = self.try_start_background() else {
+            return;
+        };
         let inner = Arc::clone(self);
-        let spawned = std::thread::Builder::new()
+        let _ = std::thread::Builder::new()
             .name("kglite-node-checkpoint".to_string())
             .stack_size(pool::worker_stack_size())
-            .spawn({
-                let session = Arc::clone(&session);
-                let inner = Arc::clone(&inner);
-                move || {
+            .spawn(move || {
+                let _bg = bg_guard;
+                let _flight = flight_guard;
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     if let Ok(Some(report)) = session.maybe_checkpoint_online() {
-                        *inner
+                        let mut last = inner
                             .last_checkpoint
                             .lock()
-                            .unwrap_or_else(PoisonError::into_inner) = Some(report.graph_version);
+                            .unwrap_or_else(PoisonError::into_inner);
+                        *last = Some(
+                            last.map_or(report.graph_version, |v| v.max(report.graph_version)),
+                        );
                     }
-                    drop(session);
-                    inner.finish_background();
-                }
+                }));
+                drop(session);
             });
-        if spawned.is_err() {
-            inner.finish_background();
-        }
     }
 
     fn finish_background(&self) {
@@ -633,6 +679,13 @@ pub(crate) fn save_error(message: String) -> JsErr {
     JsErr::new("FileIo", message)
 }
 
+pub(crate) fn save_error_from(err: SaveError) -> JsErr {
+    match err {
+        SaveError::Refused(m) => JsErr::arg(m),
+        SaveError::Io(m) => save_error(m),
+    }
+}
+
 impl Inner {
     /// One call's execution options: the arguments laid over the open-time defaults.
     pub(crate) fn execute_options<'a>(&self, args: &'a QueryArgs) -> ExecuteOptions<'a> {
@@ -704,8 +757,8 @@ impl Graph {
         if write && self.inner.read_only {
             return err_promise(env, read_only_error("executeWrite"));
         }
-        if signal.as_ref().is_some_and(|s| s.aborted) {
-            return err_promise(env, cancelled_error());
+        if let Some(sig) = signal.as_ref().filter(|s| s.aborted) {
+            return pre_aborted_promise(env, sig).map_err(to_sync_error);
         }
         let handle = args.cancel.clone();
         let inner = Arc::clone(&self.inner);
@@ -723,13 +776,13 @@ impl Graph {
                     Err(e) => return failed(e),
                 }
             } else {
-                match inner.session() {
-                    Ok(session) => {
-                        let snapshot = session.snapshot();
-                        kglite::api::session::execute_read(&snapshot, &args.cypher, &opts)
-                    }
+                // Drop `Arc<Session>` as soon as the snapshot is cloned so long
+                // reads never keep the WAL file handle alive past `close()`.
+                let snapshot = match inner.session() {
+                    Ok(session) => session.snapshot(),
                     Err(e) => return failed(e),
-                }
+                };
+                kglite::api::session::execute_read(&snapshot, &args.cypher, &opts)
             };
             let ints = inner.ints;
             if write && outcome.is_ok() {
@@ -894,14 +947,18 @@ impl Graph {
                 inner.closed.store(true, Ordering::Release);
                 inner.wait_background_idle();
                 inner.abandon_transactions();
-                // Session first (closes the log), lease second (admits a successor).
-                drop(
-                    inner
-                        .session
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .take(),
-                );
+                inner.abandon_streams();
+                // Retire and drop session first (stops any retained handle from
+                // publishing and closes the log), lease second (admits a successor).
+                if let Some(session) = inner
+                    .session
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .take()
+                {
+                    session.retire();
+                    drop(session);
+                }
                 drop(
                     inner
                         .lease
@@ -974,7 +1031,12 @@ fn open_error(e: &OpenError) -> JsErr {
             None => io_error(&refusal.error),
         },
         OpenError::Open(io) => io_error(io),
-        OpenError::Session { message, .. } => JsErr::new("FileIo", message.clone()),
+        OpenError::Session {
+            failure, message, ..
+        } => match failure {
+            LogOpenFailure::Refused => JsErr::arg(message.clone()),
+            LogOpenFailure::Io | LogOpenFailure::Replay => JsErr::new("FileIo", message.clone()),
+        },
     }
 }
 
@@ -1019,9 +1081,11 @@ fn open_writer(path: &str, config: OpenConfig) -> Result<Inner, JsErr> {
         write_lock: Mutex::new(()),
         group_gate: RwLock::new(()),
         txs: Mutex::new(Vec::new()),
+        streams: Mutex::new(Vec::new()),
         embedder: Mutex::new(None),
         background: Mutex::new(0),
         background_idle: Condvar::new(),
+        checkpoint_in_flight: AtomicBool::new(false),
         queue_policy: config.queue_policy,
     })
 }
@@ -1063,9 +1127,11 @@ fn open_reader(path: &str, config: OpenConfig) -> Result<Inner, JsErr> {
         write_lock: Mutex::new(()),
         group_gate: RwLock::new(()),
         txs: Mutex::new(Vec::new()),
+        streams: Mutex::new(Vec::new()),
         embedder: Mutex::new(None),
         background: Mutex::new(0),
         background_idle: Condvar::new(),
+        checkpoint_in_flight: AtomicBool::new(false),
         queue_policy: config.queue_policy,
     })
 }

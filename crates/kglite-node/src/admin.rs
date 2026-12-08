@@ -20,7 +20,8 @@ use napi_derive::napi;
 use crate::contain;
 use crate::errors::{to_sync_error, JsErr, JsRes};
 use crate::graph::{
-    done, err_promise, expect_string, failed, read_only_error, save_error, Graph, Inner,
+    closed_error, done, err_promise, expect_string, failed, read_only_error, save_error_from,
+    Graph, Inner,
 };
 use crate::pool::{self, Settle};
 use crate::values::{FromJs, IntegerMode, ToJs};
@@ -68,7 +69,7 @@ fn parse_ontology(f: &mut FromJs, v: sys::napi_value) -> JsRes<OntologyStore> {
     parsed.map_err(JsErr::arg)
 }
 
-fn warnings_object(env: sys::napi_env, warnings: &[String]) -> JsRes<sys::napi_value> {
+pub(crate) fn warnings_object(env: sys::napi_env, warnings: &[String]) -> JsRes<sys::napi_value> {
     let js = ToJs::new(env, IntegerMode::Safe);
     let list = js.array(warnings.len())?;
     for (i, w) in warnings.iter().enumerate() {
@@ -124,13 +125,96 @@ fn define_error(e: DefineOntologyError) -> JsErr {
     }
 }
 
+fn graph_info_object(env: sys::napi_env, info: &kglite::api::GraphInfo) -> JsRes<sys::napi_value> {
+    let js = ToJs::new(env, IntegerMode::Safe);
+    let out = js.object()?;
+    js.set(out, "nodeCount", js.number(info.node_count as f64)?)?;
+    js.set(out, "nodeCapacity", js.number(info.node_capacity as f64)?)?;
+    js.set(
+        out,
+        "nodeTombstones",
+        js.number(info.node_tombstones as f64)?,
+    )?;
+    js.set(out, "edgeCount", js.number(info.edge_count as f64)?)?;
+    js.set(out, "edgeCapacity", js.number(info.edge_capacity as f64)?)?;
+    js.set(
+        out,
+        "edgeTombstones",
+        js.number(info.edge_tombstones as f64)?,
+    )?;
+    js.set(
+        out,
+        "fragmentationRatio",
+        js.number(info.fragmentation_ratio)?,
+    )?;
+    js.set(out, "typeCount", js.number(info.type_count as f64)?)?;
+    js.set(
+        out,
+        "propertyIndexCount",
+        js.number(info.property_index_count as f64)?,
+    )?;
+    js.set(
+        out,
+        "compositeIndexCount",
+        js.number(info.composite_index_count as f64)?,
+    )?;
+    js.set(
+        out,
+        "columnarTotalRows",
+        js.number(info.columnar_total_rows as f64)?,
+    )?;
+    js.set(
+        out,
+        "columnarLiveRows",
+        js.number(info.columnar_live_rows as f64)?,
+    )?;
+    js.set(
+        out,
+        "columnarHeapBytes",
+        js.number(info.columnar_heap_bytes as f64)?,
+    )?;
+    js.set(
+        out,
+        "columnarIsMapped",
+        js.boolean(info.columnar_is_mapped)?,
+    )?;
+    js.set(out, "edgesMapped", js.boolean(info.edges_mapped)?)?;
+    Ok(out)
+}
+
+fn vacuum_report_object(
+    env: sys::napi_env,
+    nodes_remapped: usize,
+    tombstones_removed: usize,
+    edge_tombstones_removed: usize,
+    columnar_rebuilt: bool,
+) -> JsRes<sys::napi_value> {
+    let js = ToJs::new(env, IntegerMode::Safe);
+    let out = js.object()?;
+    js.set(out, "nodesRemapped", js.number(nodes_remapped as f64)?)?;
+    js.set(
+        out,
+        "tombstonesRemoved",
+        js.number(tombstones_removed as f64)?,
+    )?;
+    js.set(
+        out,
+        "edgeTombstonesRemoved",
+        js.number(edge_tombstones_removed as f64)?,
+    )?;
+    js.set(out, "columnarRebuilt", js.boolean(columnar_rebuilt)?)?;
+    Ok(out)
+}
+
 fn spawn_session<'e>(
     env: &'e Env,
     inner: &Arc<Inner>,
-    work: impl FnOnce(&Inner, &Session) -> Settle + Send + 'static,
+    write: bool,
+    work: impl FnOnce(&Arc<Inner>, &Session) -> Settle + Send + 'static,
 ) -> napi::Result<Object<'e>, &'static str> {
+    let policy = inner.queue_policy;
     let inner = Arc::clone(inner);
-    pool::spawn(env, move || match inner.session() {
+    pool::spawn_for(write, policy, env, move || match inner.session() {
         Ok(session) => work(&inner, &session),
         Err(e) => failed(e),
     })
@@ -139,6 +223,55 @@ fn spawn_session<'e>(
 
 #[napi]
 impl Graph {
+    /// Return storage-health statistics (counts, tombstones, fragmentation, columnar memory).
+    #[napi(ts_return_type = "Promise<GraphInfo>")]
+    pub fn graph_info<'e>(&self, env: &'e Env) -> napi::Result<Object<'e>, &'static str> {
+        contain(|| {
+            spawn_session(env, &self.inner, false, move |_inner, session| {
+                let snapshot = session.snapshot();
+                let info = snapshot.graph_info();
+                Box::new(move |env: Env| graph_info_object(env.raw(), &info))
+            })
+        })
+    }
+
+    /// Reclaim node/edge tombstones and orphaned columnar rows. No-op on disk graphs.
+    #[napi(ts_return_type = "Promise<VacuumReport>")]
+    pub fn vacuum<'e>(&self, env: &'e Env) -> napi::Result<Object<'e>, &'static str> {
+        contain(|| {
+            if self.inner.read_only {
+                return err_promise(env, read_only_error("vacuum()"));
+            }
+            spawn_session(env, &self.inner, true, move |inner, session| {
+                let outcome = commit_change(inner, session, |g| {
+                    let before = g.graph_info();
+                    let remap = g.vacuum();
+                    let after = g.graph_info();
+                    Ok((
+                        remap.len(),
+                        before.node_tombstones.saturating_sub(after.node_tombstones),
+                        before.edge_tombstones.saturating_sub(after.edge_tombstones),
+                        after.columnar_total_rows != before.columnar_total_rows,
+                    ))
+                });
+                match outcome {
+                    Ok((nodes_remapped, tombstones_removed, edge_tombstones_removed, rebuilt)) => {
+                        Box::new(move |env: Env| {
+                            vacuum_report_object(
+                                env.raw(),
+                                nodes_remapped,
+                                tombstones_removed,
+                                edge_tombstones_removed,
+                                rebuilt,
+                            )
+                        })
+                    }
+                    Err(e) => failed(e),
+                }
+            })
+        })
+    }
+
     /// Write a consistent single-file copy of the graph to `dest` while writers keep committing.
     #[napi(
         ts_args_type = "dest: string",
@@ -158,14 +291,17 @@ impl Graph {
                 Ok(d) => PathBuf::from(d),
                 Err(e) => return err_promise(env, e),
             };
-            spawn_session(env, &self.inner, move |inner, session| {
+            spawn_session(env, &self.inner, false, move |inner, session| {
+                let Some(_bg) = inner.try_start_background() else {
+                    return failed(closed_error());
+                };
                 let opts = BackupOptions {
                     live_path: Some(PathBuf::from(&inner.path)),
                 };
                 let ints = inner.ints;
                 match session.backup(Path::new(&dest), &opts) {
                     Ok(report) => Box::new(move |env: Env| backup_report(env.raw(), &report, ints)),
-                    Err(e) => failed(save_error(e.to_string())),
+                    Err(e) => failed(save_error_from(e)),
                 }
             })
         })
@@ -190,7 +326,7 @@ impl Graph {
                 Ok(s) => s,
                 Err(e) => return err_promise(env, e),
             };
-            spawn_session(env, &self.inner, move |inner, session| {
+            spawn_session(env, &self.inner, true, move |inner, session| {
                 let outcome = commit_change(inner, session, |g| {
                     g.define_ontology(store.clone()).map_err(define_error)
                 });
@@ -209,7 +345,7 @@ impl Graph {
             if self.inner.read_only {
                 return err_promise(env, read_only_error("clearOntology()"));
             }
-            spawn_session(env, &self.inner, move |inner, session| {
+            spawn_session(env, &self.inner, true, move |inner, session| {
                 let outcome =
                     commit_change(inner, session, |g| g.clear_ontology().map_err(JsErr::arg));
                 match outcome {

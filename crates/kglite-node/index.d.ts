@@ -28,6 +28,10 @@ export declare class Duration {
 
 /** A graph opened by [`open`]. */
 export declare class Graph {
+  /** Return storage-health statistics (counts, tombstones, fragmentation, columnar memory). */
+  graphInfo(): Promise<GraphInfo>
+  /** Reclaim node/edge tombstones and orphaned columnar rows. No-op on disk graphs. */
+  vacuum(): Promise<VacuumReport>
   /** Write a consistent single-file copy of the graph to `dest` while writers keep committing. */
   backup(dest: string): Promise<BackupReport>
   /** Declare (or replace) the graph's ontology and enforce it on every later write. */
@@ -154,7 +158,7 @@ export declare class Transaction {
   /** Run a Cypher statement inside the transaction. */
   run(cypher: string, params?: Params | null, options?: QueryOptions): Promise<QueryResult>
   /** Publish the transaction's writes. Rejects `TransactionConflict` (retriable) when another writer committed first. */
-  commit(): Promise<void>
+  commit(): Promise<CommitResult>
   /** Discard the transaction. Idempotent, and a no-op once it is committed or its graph is closed. */
   rollback(): Promise<void>
   /** Whether the transaction was opened with `readOnly: true`. */
@@ -232,6 +236,12 @@ export interface Checkpoint {
   version: number | bigint
 }
 
+/** What `Transaction.commit()` returns. */
+export interface CommitResult {
+  /** `warn`-level end-of-transaction ontology findings; empty when there are none. */
+  warnings: Array<string>
+}
+
 export interface EmbedderOptions {
   /** Vector width. Omitted: learned from the first vector the function returns (one probe call when a statement needs it up front). */
   dimension?: number
@@ -239,6 +249,25 @@ export interface EmbedderOptions {
   modelId?: string
   /** How long one call may wait for the function before it fails. Default 120000. */
   timeoutMs?: number
+}
+
+/** Storage-health report returned by `Graph.graphInfo()`. */
+export interface GraphInfo {
+  nodeCount: number
+  nodeCapacity: number
+  nodeTombstones: number
+  edgeCount: number
+  edgeCapacity: number
+  edgeTombstones: number
+  fragmentationRatio: number
+  typeCount: number
+  propertyIndexCount: number
+  compositeIndexCount: number
+  columnarTotalRows: number
+  columnarLiveRows: number
+  columnarHeapBytes: number
+  columnarIsMapped: boolean
+  edgesMapped: boolean
 }
 
 /** The `Error` every rejection carries. */
@@ -470,9 +499,20 @@ export interface StreamOptions {
   signal?: AbortSignal
 }
 
+/** Return allocator-retained Rust-heap pages to the operating system (`mi_collect(true)`). */
+export declare function trimMemory(): void
+
 export interface Truncated {
   rowLimit: number
   totalRows: number
+}
+
+/** What `Graph.vacuum()` reclaimed. */
+export interface VacuumReport {
+  nodesRemapped: number
+  tombstonesRemoved: number
+  edgeTombstonesRemoved: number
+  columnarRebuilt: boolean
 }
 
 /** Engine version, equal to the workspace package version. */

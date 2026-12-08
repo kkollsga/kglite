@@ -21,7 +21,7 @@
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use kglite::api::session::Cursor;
 use kglite::api::Value;
@@ -133,7 +133,7 @@ impl Live {
     }
 }
 
-struct Shared {
+pub(crate) struct StreamShared {
     inner: Arc<Inner>,
     batch: usize,
     claimed: AtomicUsize,
@@ -145,7 +145,24 @@ struct Shared {
     slot: Mutex<Slot>,
 }
 
-impl Shared {
+impl Inner {
+    /// Stop every open stream and drop its engine cursor. Called by `close`
+    /// after `closed` is set.
+    pub(crate) fn abandon_streams(&self) {
+        let open =
+            std::mem::take(&mut *self.streams.lock().unwrap_or_else(PoisonError::into_inner));
+        for stream in open.iter().filter_map(Weak::upgrade) {
+            stream.abandon();
+        }
+    }
+}
+
+impl StreamShared {
+    pub(crate) fn abandon(&self) {
+        self.stopped.store(true, Ordering::Release);
+        *self.slot() = Slot::Finished;
+    }
+
     fn slot(&self) -> std::sync::MutexGuard<'_, Slot> {
         self.slot.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -268,7 +285,7 @@ impl Shared {
 /// The async iterator `Graph.stream` returns.
 #[napi]
 pub struct RowStream {
-    shared: Arc<Shared>,
+    shared: Arc<StreamShared>,
 }
 
 #[napi]
@@ -281,8 +298,9 @@ impl RowStream {
             if shared.loaded(idx) {
                 return immediate(env, shared.step(env.raw(), idx)).map_err(to_sync_error);
             }
+            let policy = shared.inner.queue_policy;
             let s = Arc::clone(&shared);
-            pool::spawn(env, move || {
+            pool::spawn_for(false, policy, env, move || {
                 s.ensure_loaded(idx);
                 Box::new(move |env: Env| s.step(env.raw(), idx)) as Settle
             })
@@ -425,7 +443,7 @@ pub(crate) fn open_stream<'e>(
         }
         Err(e) => (Slot::Failed(Some(e)), DEFAULT_BATCH, None, None),
     };
-    let shared = Arc::new(Shared {
+    let shared = Arc::new(StreamShared {
         inner: Arc::clone(inner),
         batch,
         claimed: AtomicUsize::new(0),
@@ -434,6 +452,11 @@ pub(crate) fn open_stream<'e>(
         start: Mutex::new(()),
         slot: Mutex::new(slot),
     });
+    {
+        let mut streams = inner.streams.lock().unwrap_or_else(PoisonError::into_inner);
+        streams.retain(|w| w.strong_count() > 0);
+        streams.push(Arc::downgrade(&shared));
+    }
     let raw = unsafe { RowStream::to_napi_value(env.raw(), RowStream { shared }) }
         .map_err(JsErr::from)?;
     make_async_iterable(env.raw(), raw)?;

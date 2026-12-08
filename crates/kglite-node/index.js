@@ -849,4 +849,5 @@ module.exports.ZonedDateTime = nativeBinding.ZonedDateTime
 module.exports.memoryStats = nativeBinding.memoryStats
 module.exports.open = nativeBinding.open
 module.exports.resetMemoryPeak = nativeBinding.resetMemoryPeak
+module.exports.trimMemory = nativeBinding.trimMemory
 module.exports.version = nativeBinding.version

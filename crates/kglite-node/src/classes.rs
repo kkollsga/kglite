@@ -253,7 +253,9 @@ impl ZonedDateTime {
                 nanosecond.unwrap_or(0),
                 offset_seconds.unwrap_or(0),
             );
-            if offset_seconds.abs() > kglite::api::time_of_day::MAX_OFFSET_SECS {
+            if i64::from(offset_seconds).abs()
+                > i64::from(kglite::api::time_of_day::MAX_OFFSET_SECS)
+            {
                 return Err(bad(format!(
                     "invalid offset {offset_seconds}s: a datetime's offset is within ±18 hours"
                 )));
@@ -452,7 +454,9 @@ impl Time {
                 nanosecond.unwrap_or(0),
                 offset_seconds.unwrap_or(0),
             );
-            if offset_seconds.abs() > kglite::api::time_of_day::MAX_OFFSET_SECS {
+            if i64::from(offset_seconds).abs()
+                > i64::from(kglite::api::time_of_day::MAX_OFFSET_SECS)
+            {
                 return Err(bad(format!(
                     "invalid offset {offset_seconds}s: a time's offset is within ±18 hours"
                 )));
