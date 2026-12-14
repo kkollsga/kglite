@@ -54,15 +54,15 @@ for row in graph.cypher("""
 # Or get a pandas DataFrame directly.
 df = graph.cypher("MATCH (p:Person) RETURN p.name, p.age ORDER BY p.age", to_df=True)
 
-# Persist and reload. save() is atomic + fsync by default (crash-safe, no torn
-# file); load() raises a typed kglite.FileFormatError on a corrupt file.
+# Snapshot save/load (atomic + fsync; load() raises FileFormatError on corruption).
 graph.save("my_graph.kgl")
 loaded = kglite.load("my_graph.kgl")
 blob = graph.to_bytes(); loaded = kglite.from_bytes(blob)   # or without a path
-
+# Long-lived mutable apps: use WAL instead of save() per write.
+with kglite.open("app.kgl") as db:             # durable="full" (open_session(..., durable="full") for threads)
+    db.cypher("CREATE (:Person {id: 1, name: 'Alice'})")
 # Immutable, lock-free snapshot: concurrent snapshot.cypher(...) from many threads.
 snapshot = graph.freeze()
-
 # No data yet? A realistic demo graph in one line (bundled, no extra deps):
 demo = kglite.graphgen("medium")               # ~25k nodes, ready to query
 ```
@@ -85,7 +85,7 @@ JSON and CSV remain complete. See [Bounded agent responses](https://kglite.readt
 Two guides cover most first sessions:
 
 - **[Getting Started](https://kglite.readthedocs.io/en/latest/python/getting-started.html)**: install, first graph, storage choices
-- **[AI agents](https://kglite.readthedocs.io/en/latest/python/guides/ai-agents.html)**: hand a graph to an LLM agent: `describe()` prompts, semantic search, MCP
+- **[AI agents](https://kglite.readthedocs.io/en/latest/python/guides/ai-agents.html)**: hand a graph to an LLM agent: in-process tools, `describe()`, semantic search, MCP
 
 Everything else is linked where it comes up, and the
 [Documentation](#documentation) section at the bottom indexes all five tracks.

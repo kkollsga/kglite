@@ -18,6 +18,54 @@ xml = graph.describe()  # inventory overview — types, connections, Cypher exte
 prompt = f"You have a knowledge graph:\n{xml}\nAnswer the user's question using graph.cypher()."
 ```
 
+## In-Process Agent Tools
+
+Embed KGLite inside Python agent frameworks such as LangGraph or custom tool loops. Follow three rules to prevent schema drift and write overhead.
+
+1. **Open with WAL for mutable state.** Call `kglite.open()` instead of saving after every write. See [Durable embedded apps](durable-apps.md).
+2. **Declare an ontology.** Call `define_ontology()` with `enforcement="error"` or `"warn"` to catch label and property drift. See [Ontology](ontology.md).
+3. **Return typed errors to the model.** Catch `kglite.KgError` and return its message and class name. The model then fixes its Cypher on retry.
+
+```python
+import json
+import kglite
+
+graph = kglite.open("YOUR_GRAPH.kgl")          # durable="full" WAL by default
+graph.define_ontology({
+    "classes": {
+        "Person": {
+            "required_properties": ["name"],
+            "property_types": {"name": "string"},
+            "enforcement": "error",
+        },
+        "Project": {
+            "required_properties": ["title"],
+            "property_types": {"title": "string"},
+            "enforcement": "error",
+        },
+    },
+    "relationships": {
+        "WORKS_ON": {"domain": "Person", "range": "Project", "enforcement": "error"},
+    },
+})
+
+
+def describe_graph(types: list[str] | None = None) -> str:
+    """Return the graph schema and declared ontology for the agent."""
+    return graph.describe(types=types)
+
+
+def run_cypher(cypher: str, params: dict | None = None) -> str:
+    """Run parameterized Cypher and return rows or a typed error."""
+    try:
+        res = graph.cypher(cypher, params=params or {})
+        return json.dumps({"rows": res.to_list()}, default=str)
+    except kglite.KgError as exc:
+        return json.dumps({"error": str(exc), "type": type(exc).__name__})
+```
+
+For multi-threaded backends, use `kglite.open_session("YOUR_GRAPH.kgl", durable="full")`. Route reads to `session.cypher()`, writes to `session.execute()`, and schema calls to `session.cursor().describe()`. Pass `write_scope` to `execute()` to restrict which node types an agent can mutate.
+
 ## MCP Server
 
 A thin server exposes the graph to any MCP-compatible agent (Claude, etc.). The [MCP Servers guide](mcp-servers.md) gives a complete walkthrough: server setup, tool patterns, FORMAT CSV export, security, and a copy-paste template.
