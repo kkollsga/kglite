@@ -40,7 +40,7 @@ kglite = { version = "0.21.12", path = "../kglite", default-features = false }
 # boundary (the design doc fixes JSON-at-boundary for nested
 # value types in §7).
 serde_json = "1.0.157"
-mimalloc = { version = "0.1.49", default-features = false, features = ["v2"] }
+mimalloc = { version = "3.7.3", default-features = false, features = ["v2"] }
 
 [build-dependencies]
 # cbindgen generates `include/kglite.h` at build time from this

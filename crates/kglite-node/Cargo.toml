@@ -35,7 +35,7 @@ napi-derive = "3.6.13"
 # `Value::DateTime`/`Value::Timestamp` carry chrono types; same version as the engine.
 chrono = { version = "0.4.45", default-features = false }
 # Same allocator and v2 pin as kglite-py and kglite-c; see kglite-py/src/lib.rs.
-mimalloc = { version = "0.1.49", default-features = false, features = ["v2"] }
+mimalloc = { version = "3.7.3", default-features = false, features = ["v2"] }
 
 # musl's loader cannot satisfy initial-exec TLS in a dlopen'd library, and
 # mimalloc compiles its thread-local heap pointer that way by default; the
