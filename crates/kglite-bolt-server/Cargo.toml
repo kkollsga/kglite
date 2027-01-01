@@ -47,7 +47,7 @@ kglite = { version = "0.21.12", path = "../kglite", default-features = false, fe
 # workspace floor. Phase B's plan calls out the upstream-churn
 # risk; we accept it because hand-rolling Bolt framing for Phase B alone
 # is not the right shape.
-boltr = { version = "0.4", features = ["tls"] }
+boltr = { version = "0.5", features = ["tls"] }
 
 # The accept loop (src/accept.rs) builds its own TLS acceptor, because boltr's
 # `TlsConfig` keeps its acceptor private. 1.12 is the floor rustls 0.23.46 requires;
